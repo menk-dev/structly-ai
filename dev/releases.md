@@ -21,11 +21,12 @@ GitHub Release creation uses `GITHUB_TOKEN`; no long-lived publishing token is n
    ```
 
 4. Check the release workflow. It verifies that the tag belongs to `main`, runs tests,
-   builds and validates all five packages, creates the GitHub Release, attaches packages and
+   builds and validates all packages, creates the GitHub Release, attaches packages and
    debug symbols, and publishes the packages to nuget.org. It then installs the
    core package from that feed in a fresh test application and runs it.
-5. Confirm that the release files download and that your applications can install all five
-   `Structly.AI`, `Structly.AI.OpenAI`, `Structly.AI.Hosting`, `Structly.AI.Mistral` and `Structly.AI.Testing` from nuget.org.
+5. Confirm that the release files download and that your applications can install
+   `Structly.AI`, `Structly.AI.OpenAI`, `Structly.AI.Hosting`, `Structly.AI.Mistral`,
+   `Structly.AI.Gemini` and `Structly.AI.Testing` from nuget.org.
 
 The packages target .NET 10, use the MIT license with copyright `menk-dev`, and publish to nuget.org.
 Version numbers are chosen manually; commit types do not set them.

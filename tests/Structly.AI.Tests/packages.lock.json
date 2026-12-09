@@ -439,6 +439,12 @@
       "structly.ai": {
         "type": "Project"
       },
+      "structly.ai.gemini": {
+        "type": "Project",
+        "dependencies": {
+          "Structly.AI": "[0.12.0, )"
+        }
+      },
       "structly.ai.hosting": {
         "type": "Project",
         "dependencies": {

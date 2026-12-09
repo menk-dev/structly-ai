@@ -32,6 +32,17 @@ static class ConsumerValidation
             Console.WriteLine("Independent consumer passed.");
             public sealed record Answer(string Value);
             """, hosting: false);
+        await ValidateIndependentConsumer(packages, version, "Structly.AI.Gemini", """
+            using Structly.AI;
+            using Structly.AI.Gemini;
+            using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+            var client = new GeminiClient(http, new() { DefaultModel = new() { ModelId = "offline" } });
+            var task = StructuredTask.Create<Answer>("Extract");
+            var result = await client.ExecuteAsync(task, "input");
+            if(result.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
+            Console.WriteLine("Independent consumer passed.");
+            public sealed record Answer(string Value);
+            """, hosting: false);
         await ValidateIndependentConsumer(packages, version, "Structly.AI.Testing", """
             using Structly.AI;
             using Structly.AI.Testing;

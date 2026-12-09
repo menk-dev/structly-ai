@@ -10,8 +10,9 @@ provider, and validates the returned JSON before deserializing it. A successful 
 contains your typed value; a failed result contains an error. Schema validation checks
 the output's structure and constraints, not the factual accuracy of the model's answer.
 
-Supports **.NET 10**, with separate provider packages for OpenAI and
-[Mistral](https://github.com/menk-dev/structly-ai/blob/main/docs/mistral.md).
+Supports **.NET 10**, with separate provider packages for OpenAI,
+[Mistral](https://github.com/menk-dev/structly-ai/blob/main/docs/mistral.md) and
+[Gemini](https://github.com/menk-dev/structly-ai/blob/main/docs/gemini.md).
 The core runtime has no NuGet dependencies and includes a C# Roslyn analyzer that
 checks supported output types during compilation.
 
@@ -165,6 +166,7 @@ Start with the [documentation index](https://github.com/menk-dev/structly-ai/blo
 | Define output types and constraints | [Schemas and analyzer diagnostics](https://github.com/menk-dev/structly-ai/blob/main/docs/schemas.md) |
 | Configure HTTP, models and credentials | [Client configuration](https://github.com/menk-dev/structly-ai/blob/main/docs/configuration.md) |
 | Use Mistral streaming, vision, conversations, embeddings, images and batches | [Mistral provider](https://github.com/menk-dev/structly-ai/blob/main/docs/mistral.md) |
+| Generate text and typed output using caller-supplied Gemini keys | [Gemini provider](https://github.com/menk-dev/structly-ai/blob/main/docs/gemini.md) |
 | Bind output settings and continue typed conversations | [Bound output and conversations](https://github.com/menk-dev/structly-ai/blob/main/docs/conversations.md) |
 | Handle errors and cancellation | [Failure handling](https://github.com/menk-dev/structly-ai/blob/main/docs/failures.md) and [execution](https://github.com/menk-dev/structly-ai/blob/main/docs/execution.md) |
 | Record token counts | [Usage callbacks](https://github.com/menk-dev/structly-ai/blob/main/docs/usage.md) |

@@ -1,0 +1,176 @@
+using Structly.AI.Providers;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Structly.AI.Gemini;
+
+/// <summary>Executes text and structured output requests against the Gemini Developer API.</summary>
+public sealed partial class GeminiClient : IStructuredClient, ITextClient
+{
+    readonly HttpClient _http;
+    readonly Uri _baseAddress;
+    readonly ModelSelection? _defaultModel;
+    readonly Dictionary<string, ModelSelection> _profiles;
+    readonly TimeSpan _totalTimeout;
+    readonly TimeProvider _clock;
+    readonly int _maxResponseBytes;
+    readonly Func<CancellationToken, ValueTask<string?>>? _credentials;
+    readonly Func<StructuredUsageEvent, CancellationToken, ValueTask>? _usageObserver;
+
+    /// <summary>Validates and snapshots settings without resolving credentials.</summary>
+    /// <remarks>The caller owns the HTTP client and must disable automatic redirects on its handler to keep API keys on the configured origin.</remarks>
+    public GeminiClient(HttpClient httpClient, GeminiOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(options.Profiles);
+        ProviderSettings.ValidateTransport(options.BaseAddress, options.TimeProvider, options.TotalTimeout, null,
+            options.MaxResponseBytes, options.MaxResponseBytes);
+        if(options.BaseAddress.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("Gemini requires an HTTPS API directory.", nameof(options));
+
+        _profiles = ProviderSettings.SnapshotProfiles(options.Profiles, allowReasoning: false);
+        foreach(var profile in _profiles.Values)
+            _ = ModelId(profile);
+
+        _defaultModel = options.DefaultModel;
+        if(_defaultModel is not null)
+            _ = ModelId(ProviderSettings.SelectModel(_defaultModel, _profiles));
+
+        _http = httpClient;
+        _baseAddress = options.BaseAddress;
+        _totalTimeout = options.TotalTimeout;
+        _clock = options.TimeProvider;
+        _maxResponseBytes = options.MaxResponseBytes;
+        _credentials = ProviderSettings.ResolveCredentialResolver(options.CredentialResolver, options.ApiKey, options.UseEnvironmentApiKey, "GEMINI_API_KEY");
+        _usageObserver = options.UsageObserver;
+    }
+
+    /// <summary>Executes a typed task with text input.</summary>
+    public Task<StructuredResult<T>> ExecuteAsync<T>(StructuredTask<T> task, string input, CancellationToken cancellationToken = default)
+        => ExecuteAsync(task, new StructuredRequest { Input = input }, cancellationToken);
+
+    /// <summary>Executes a typed task with per-request output settings.</summary>
+    public Task<StructuredResult<T>> ExecuteAsync<T>(StructuredTask<T> task, StructuredRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        ArgumentNullException.ThrowIfNull(request);
+        request = task.ExecutionDefaults.Apply(request);
+        return Run(request, task.ModelSelection, task.CredentialResolver, task.SchemaName, task.Instructions,
+            () => task.BindOutput(new() { Vocabularies = request.Vocabularies, OutputSpecification = request.OutputSpecification }), cancellationToken);
+    }
+
+    /// <summary>Executes a typed task with pre-bound output settings.</summary>
+    public Task<StructuredResult<T>> ExecuteAsync<T>(BoundOutput<T> output, StructuredRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(request);
+        var task = output.Task;
+        request = task.ExecutionDefaults.Apply(request);
+        return Run(request, task.ModelSelection, task.CredentialResolver, output.SchemaName, task.Instructions,
+            () => request.Vocabularies is not null || request.OutputSpecification is not null
+                ? throw new ArgumentException("Bound output cannot be overridden.") : output, cancellationToken);
+    }
+
+    /// <summary>Generates free text using the same execution controls as typed output.</summary>
+    public Task<StructuredResult<string>> GenerateTextAsync(TextRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Request);
+        return Run<string>(request.Request, null, null, null, request.Instructions, null, cancellationToken);
+    }
+
+    Task<StructuredResult<T>> Run<T>(StructuredRequest request, ModelSelection? taskModel,
+        Func<CancellationToken, ValueTask<string?>>? taskCredentials, string? schemaName, string? instructions,
+        Func<BoundOutput<T>>? bind, CancellationToken cancellationToken)
+        => ProviderExecution.RunAsync(GeminiOptions.SectionName, bind is null ? "Text" : "Structured", request,
+            _clock, _totalTimeout, _usageObserver, async execution =>
+            {
+                execution.CheckCancellation();
+                var effectiveInstructions = request.Instructions ?? instructions;
+                if(bind is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
+                    return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest,
+                        issues: [new("$.instructions", "InstructionsRequired", "Provide nonblank instructions on the task or request.")]);
+
+                BoundOutput<T>? output;
+                Uri endpoint;
+                Dictionary<string, object> payload;
+                try
+                {
+                    if(request.GetType() != typeof(StructuredRequest) || request.Stream || request.Progress is not null ||
+                        request.InactivityTimeout is not null || request.IncludeReasoningSummary ||
+                        request.TotalTimeout is { } timeout && !ProviderExecution.ValidTimeout(timeout) ||
+                        request.MaxOutputTokens is <= 0 ||
+                        bind is null && (request.OutputSpecification is not null || request.Vocabularies is not null) ||
+                        effectiveInstructions is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
+                        throw new ArgumentException("Invalid Gemini generation settings.");
+
+                    var selection = ProviderSettings.SelectModel(request.ModelSelection ?? taskModel ?? _defaultModel, _profiles);
+                    var model = ModelId(selection);
+                    endpoint = new Uri(_baseAddress, $"models/{model}:generateContent");
+                    execution.Metadata = execution.Metadata with { RequestedModel = selection.ModelId };
+                    output = bind?.Invoke();
+                    payload = CreatePayload(request, effectiveInstructions, output);
+                }
+                catch(StructuredSchemaException exception)
+                {
+                    return execution.CreateFailure<T>(StructuredErrorKind.UnsupportedSchema, issues: exception.Issues);
+                }
+                catch(ArgumentException)
+                {
+                    return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest);
+                }
+
+                return await Send(endpoint, payload, request, taskCredentials, output, execution).ConfigureAwait(false);
+            }, cancellationToken, schemaName);
+
+    async Task<StructuredResult<T>> Send<T>(Uri endpoint, Dictionary<string, object> payload, StructuredRequest request,
+        Func<CancellationToken, ValueTask<string?>>? taskCredentials, BoundOutput<T>? output, ProviderExecution execution)
+    {
+        var (key, failure) = await ProviderTransport.ResolveCredentialAsync(
+            execution, request.CredentialResolver ?? taskCredentials ?? _credentials).ConfigureAwait(false);
+        if(failure is { } kind)
+            return execution.CreateFailure<T>(kind);
+
+        using var message = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(payload) };
+        message.Headers.Add("x-goog-api-key", key!);
+        try
+        {
+            using var response = await execution.Await(_http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, execution.Token),
+                response => response.Dispose()).ConfigureAwait(false);
+            if(!response.IsSuccessStatusCode)
+            {
+                var error = response.StatusCode == HttpStatusCode.BadRequest &&
+                    await IsInvalidApiKey(response, execution).ConfigureAwait(false)
+                    ? StructuredErrorKind.Authentication : ProviderTransport.ClassifyHttpStatus(response.StatusCode);
+                return execution.CreateFailure<T>(error, transient: error is StructuredErrorKind.RateLimited or StructuredErrorKind.ProviderUnavailable,
+                    status: response.StatusCode, retryAfter: ProviderTransport.GetRetryAfter(response, _clock));
+            }
+
+            using var document = await ProviderTransport.ReadJsonDocumentAsync(response, _maxResponseBytes, execution).ConfigureAwait(false);
+            return ReadResponse(document.RootElement, request, output, execution);
+        }
+        catch(Exception exception) when(exception is HttpRequestException or IOException)
+        {
+            return execution.CreateFailure<T>(StructuredErrorKind.TransportFailure, transient: true);
+        }
+        catch(JsonException)
+        {
+            return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
+        }
+    }
+
+    static string ModelId(ModelSelection selection)
+    {
+        var id = selection.ModelId!;
+        if(id.StartsWith("models/", StringComparison.Ordinal))
+            id = id["models/".Length..];
+
+        if(selection.ReasoningEffort is not null || id.Length == 0 || !Char.IsAsciiLetterOrDigit(id[0]) ||
+            id.Any(c => !Char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
+            throw new ArgumentException("Select a Gemini model ID without reasoning effort.");
+
+        return id;
+    }
+}

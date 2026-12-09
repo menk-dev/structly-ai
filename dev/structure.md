@@ -79,3 +79,7 @@ per-call budgets. `Embeddings/`, `Images/`, `Files/` and `Batches/` group the co
 provider operations and persistence contracts. Provider registration and options stay at
 the project root. Tests mirror these features under `Mistral/` with a shared offline
 fixture in `Support/`.
+
+`Structly.AI.Gemini` depends only on core. `Responses/` builds GenerateContent
+payloads and reads candidate text, finish reasons and usage. The project root
+contains the client, configuration and optional hosting registration.
