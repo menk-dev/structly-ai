@@ -1,6 +1,7 @@
 using Structly.AI.Providers;
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Structly.AI.Gemini;
@@ -52,16 +53,23 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         => ExecuteAsync(task, new StructuredRequest { Input = input }, cancellationToken);
 
     /// <summary>Executes a typed task with per-request output settings.</summary>
+    [OverloadResolutionPriority(1)]
     public Task<StructuredResult<T>> ExecuteAsync<T>(StructuredTask<T> task, StructuredRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(task);
         ArgumentNullException.ThrowIfNull(request);
         request = task.ExecutionDefaults.Apply(request);
         return Run(request, task.ModelSelection, task.CredentialResolver, task.SchemaName, task.Instructions,
-            () => task.BindOutput(new() { Vocabularies = request.Vocabularies, OutputSpecification = request.OutputSpecification }), cancellationToken);
+            () => task.BindOutput(new() { Vocabularies = request.Vocabularies, OutputSpecification = request.OutputSpecification }),
+            isBound: false, cancellationToken);
     }
 
+    /// <summary>Executes pre-bound output settings with text input.</summary>
+    public Task<StructuredResult<T>> ExecuteAsync<T>(BoundOutput<T> output, string input, CancellationToken cancellationToken = default)
+        => ExecuteAsync(output, new StructuredRequest { Input = input }, cancellationToken);
+
     /// <summary>Executes a typed task with pre-bound output settings.</summary>
+    [OverloadResolutionPriority(1)]
     public Task<StructuredResult<T>> ExecuteAsync<T>(BoundOutput<T> output, StructuredRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -69,8 +77,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         var task = output.Task;
         request = task.ExecutionDefaults.Apply(request);
         return Run(request, task.ModelSelection, task.CredentialResolver, output.SchemaName, task.Instructions,
-            () => request.Vocabularies is not null || request.OutputSpecification is not null
-                ? throw new ArgumentException("Bound output cannot be overridden.") : output, cancellationToken);
+            () => output, isBound: true, cancellationToken);
     }
 
     /// <summary>Generates free text using the same execution controls as typed output.</summary>
@@ -78,21 +85,17 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Request);
-        return Run<string>(request.Request, null, null, null, request.Instructions, null, cancellationToken);
+        return Run<string>(request.Request, null, null, null, request.Instructions, null, isBound: false, cancellationToken);
     }
 
     Task<StructuredResult<T>> Run<T>(StructuredRequest request, ModelSelection? taskModel,
         Func<CancellationToken, ValueTask<string?>>? taskCredentials, string? schemaName, string? instructions,
-        Func<BoundOutput<T>>? bind, CancellationToken cancellationToken)
+        Func<BoundOutput<T>>? bind, bool isBound, CancellationToken cancellationToken)
         => ProviderExecution.RunAsync(GeminiOptions.SectionName, bind is null ? "Text" : "Structured", request,
             _clock, _totalTimeout, _usageObserver, async execution =>
             {
                 execution.CheckCancellation();
                 var effectiveInstructions = request.Instructions ?? instructions;
-                if(bind is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
-                    return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest,
-                        issues: [new("$.instructions", "InstructionsRequired", "Provide nonblank instructions on the task or request.")]);
-
                 BoundOutput<T>? output;
                 Uri endpoint;
                 Dictionary<string, object> payload;
@@ -102,9 +105,13 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                         request.InactivityTimeout is not null || request.IncludeReasoningSummary ||
                         request.TotalTimeout is { } timeout && !ProviderExecution.ValidTimeout(timeout) ||
                         request.MaxOutputTokens is <= 0 ||
-                        bind is null && (request.OutputSpecification is not null || request.Vocabularies is not null) ||
-                        effectiveInstructions is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
+                        (bind is null || isBound) && (request.OutputSpecification is not null || request.Vocabularies is not null) ||
+                        bind is null && effectiveInstructions is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
                         throw new ArgumentException("Invalid Gemini generation settings.");
+
+                    if(bind is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
+                        return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest,
+                            issues: [new("$.instructions", "InstructionsRequired", "Provide nonblank instructions on the task or request.")]);
 
                     var selection = ProviderSettings.SelectModel(request.ModelSelection ?? taskModel ?? _defaultModel, _profiles);
                     var model = ModelId(selection);
@@ -128,6 +135,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
     async Task<StructuredResult<T>> Send<T>(Uri endpoint, Dictionary<string, object> payload, StructuredRequest request,
         Func<CancellationToken, ValueTask<string?>>? taskCredentials, BoundOutput<T>? output, ProviderExecution execution)
     {
+        execution.CheckCancellation();
         var (key, failure) = await ProviderTransport.ResolveCredentialAsync(
             execution, request.CredentialResolver ?? taskCredentials ?? _credentials).ConfigureAwait(false);
         if(failure is { } kind)
@@ -135,6 +143,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
 
         using var message = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(payload) };
         message.Headers.Add("x-goog-api-key", key!);
+        execution.CheckCancellation();
         try
         {
             using var response = await execution.Await(_http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, execution.Token),
@@ -149,6 +158,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
             }
 
             using var document = await ProviderTransport.ReadJsonDocumentAsync(response, _maxResponseBytes, execution).ConfigureAwait(false);
+            execution.CheckCancellation();
             return ReadResponse(document.RootElement, request, output, execution);
         }
         catch(Exception exception) when(exception is HttpRequestException or IOException)

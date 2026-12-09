@@ -14,7 +14,8 @@ public sealed partial class GeminiClient
             var details = Property(Property(document.RootElement, "error"), "details");
             return details.ValueKind == JsonValueKind.Array && details.EnumerateArray().Any(detail =>
                 Text(detail, "@type") == "type.googleapis.com/google.rpc.ErrorInfo" &&
-                Text(detail, "domain") == "googleapis.com" && Text(detail, "reason") == "API_KEY_INVALID");
+                Text(detail, "domain") == "googleapis.com" &&
+                Text(detail, "reason") is "API_KEY_INVALID" or "API_KEY_EXPIRED");
         }
         catch(Exception exception) when(exception is JsonException or IOException or HttpRequestException)
         {
@@ -42,7 +43,8 @@ public sealed partial class GeminiClient
 
         var candidate = candidates[0];
         var finish = Text(candidate, "finishReason");
-        if(finish is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "LANGUAGE" or "ESCALATION" or "PUP_LIMITED_DISABLED")
+        if(finish is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "LANGUAGE" or
+            "ESCALATION" or "PUP_LIMITED_DISABLED" or "IMAGE_SAFETY" or "IMAGE_PROHIBITED_CONTENT" or "IMAGE_RECITATION")
             return execution.CreateFailure<T>(StructuredErrorKind.Refused);
 
         var text = ReadOutputText(Property(Property(candidate, "content"), "parts"));
@@ -68,7 +70,7 @@ public sealed partial class GeminiClient
         var text = new StringBuilder();
         foreach(var part in parts.EnumerateArray())
         {
-            if(Property(part, "thought").ValueKind == JsonValueKind.True)
+            if(Property(part, "thought").ValueKind == JsonValueKind.True || IsThoughtSignaturePart(part))
                 continue;
 
             if(Text(part, "text") is not { } value)
@@ -78,6 +80,18 @@ public sealed partial class GeminiClient
         }
 
         return text.ToString();
+    }
+
+    static bool IsThoughtSignaturePart(JsonElement part)
+    {
+        if(part.ValueKind != JsonValueKind.Object || Text(part, "thoughtSignature") is not { Length: > 0 })
+            return false;
+
+        foreach(var property in part.EnumerateObject())
+            if(property.Name is not ("thoughtSignature" or "thought" or "partMetadata"))
+                return false;
+
+        return Property(part, "thought").ValueKind is JsonValueKind.Undefined or JsonValueKind.False;
     }
 
     static StructuredUsage? ReadUsage(JsonElement usage, List<StructuredWarning> warnings)

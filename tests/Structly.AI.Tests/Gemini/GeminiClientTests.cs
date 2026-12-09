@@ -1,9 +1,15 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Structly.AI.Gemini;
 using Structly.AI.Hosting;
 using Structly.AI.OpenAI;
 using Structly.AI.Testing;
+using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 
 namespace Structly.AI.Tests;
@@ -192,6 +198,403 @@ public sealed class GeminiClientTests
         Assert.Equal(StructuredErrorKind.CredentialsMissing, result.Error!.Kind);
     }
 
+    [Fact]
+    public async Task Hosted_default_transport_disables_automatic_redirects_for_gemini()
+    {
+        var services = new ServiceCollection();
+        services.AddStructlyAi(ai =>
+        {
+            ai.ConfigureGeminiProvider();
+            ai.ConfigureOpenAiProvider();
+        });
+        await using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpMessageHandlerFactory>();
+        using var geminiHandler = factory.CreateHandler(typeof(GeminiClient).FullName!);
+        var primary = UnwrapPrimary(geminiHandler);
+        var sockets = Assert.IsType<SocketsHttpHandler>(primary);
+        Assert.False(sockets.AllowAutoRedirect);
+    }
+
+    [Fact]
+    public async Task Hosted_configuration_binds_validates_reloads_and_invokes_di_usage_observer()
+    {
+        var observed = new ConcurrentBag<StructuredUsageEvent>();
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Structly:Gemini:ApiKey"] = "original-key",
+            ["Structly:Gemini:DefaultModel:ProfileName"] = "extract",
+            ["Structly:Gemini:Profiles:extract:ModelId"] = "gemini-v1",
+            ["Structly:Gemini:BaseAddress"] = "https://example.test/v1beta/",
+            ["Structly:Gemini:TotalTimeout"] = "00:01:00",
+            ["Structly:Gemini:MaxResponseBytes"] = "4096",
+        });
+        builder.Services.AddSingleton(observed);
+        var seen = new List<(string Url, string Key)>();
+        builder.Services.AddStructlyAi(builder.Configuration, ai =>
+        {
+            ai.ConfigureGeminiProvider();
+            ai.ConfigureHttpClient("Gemini", http => http.ConfigurePrimaryHttpMessageHandler(() => new Handler((request, _) =>
+            {
+                seen.Add((request.RequestUri!.AbsoluteUri, Assert.Single(request.Headers.GetValues("x-goog-api-key"))));
+                return Task.FromResult(ResponseEnvelopes.ToHttpResponse(Completed("{\"value\":\"ok\"}")));
+            })));
+            ai.AddUsageObserver<RecordingUsageObserver>();
+            ai.AddTask<Answer>("extract", "Extract.");
+        });
+        using var host = builder.Build();
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        var original = host.Services.GetRequiredService<GeminiClient>();
+        builder.Configuration["Structly:Gemini:ApiKey"] = "updated-key";
+        builder.Configuration["Structly:Gemini:Profiles:extract:ModelId"] = "gemini-v2";
+        ((IConfigurationRoot)builder.Configuration).Reload();
+
+        var token = TestContext.Current.CancellationToken;
+        var task = StructuredTask.Create<Answer>("Extract.");
+        Assert.Equal("ok", (await original.ExecuteAsync(task.BindOutput(), "input", token)).EnsureSuccess().Value);
+        var ai = host.Services.GetRequiredService<StructlyAi>();
+        Assert.Equal("ok", (await ai.ExecuteTaskAsync<Answer>("extract", "input", token)).EnsureSuccess().Value);
+
+        Assert.Equal(("https://example.test/v1beta/models/gemini-v1:generateContent", "original-key"), seen[0]);
+        Assert.Equal(("https://example.test/v1beta/models/gemini-v2:generateContent", "updated-key"), seen[1]);
+        Assert.Equal(2, observed.Count);
+        await host.StopAsync(token);
+    }
+
+    [Theory]
+    [InlineData("BaseAddress", "http://example.test/v1beta/")]
+    [InlineData("BaseAddress", "https://example.test/no-slash")]
+    [InlineData("DefaultModel:ModelId", "models/")]
+    [InlineData("DefaultModel:ModelId", "../evil")]
+    [InlineData("DefaultModel:ModelId", "model:override")]
+    [InlineData("DefaultModel:ReasoningEffort", "Low")]
+    [InlineData("TotalTimeout", "00:00:00")]
+    [InlineData("MaxResponseBytes", "0")]
+    public async Task Hosted_invalid_settings_fail_startup_without_leaking_key(string key, string value)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Structly:Gemini:ApiKey"] = "secret-gemini-key",
+            ["Structly:Gemini:DefaultModel:ModelId"] = "gemini-test",
+            [$"Structly:Gemini:{key}"] = value,
+        });
+        builder.Services.AddStructlyAi(builder.Configuration, ai => ai.ConfigureGeminiProvider());
+        using var host = builder.Build();
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
+        Assert.DoesNotContain("secret-gemini-key", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Factory_validation_does_not_resolve_credentials()
+    {
+        var options = new GeminiOptions
+        {
+            DefaultModel = new() { ModelId = "gemini-test" },
+            CredentialResolver = _ => throw new InvalidOperationException("Must not resolve credentials."),
+        };
+        new GeminiClientFactory().Validate(options);
+    }
+
+    [Fact]
+    public async Task Request_controls_and_bound_overrides_validate_before_instructions_and_credentials()
+    {
+        using var http = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("Unexpected HTTP request.")));
+        var client = Client(http);
+        var token = TestContext.Current.CancellationToken;
+        var noInstructionsTask = StructuredTask.Create<Answer>(new StructuredTaskOptions());
+        var bound = noInstructionsTask.BindOutput();
+
+        var missingInstructions = await client.ExecuteAsync(noInstructionsTask, new StructuredRequest
+        {
+            Input = "input",
+            CredentialResolver = _ => throw new InvalidOperationException(),
+        }, token);
+        Assert.Equal(StructuredErrorKind.InvalidRequest, missingInstructions.Error!.Kind);
+        Assert.Contains(missingInstructions.Error.Issues, x => x.Path == "$.instructions" && x.Code == "InstructionsRequired");
+
+        var boundOverride = await client.ExecuteAsync(bound, new StructuredRequest
+        {
+            Input = "input",
+            OutputSpecification = new(),
+            CredentialResolver = _ => throw new InvalidOperationException(),
+        }, token);
+        Assert.Equal(StructuredErrorKind.InvalidRequest, boundOverride.Error!.Kind);
+        Assert.Empty(boundOverride.Error.Issues);
+
+        StructuredRequest[] invalidRequests =
+        [
+            new OpenAiRequest { Input = "input" },
+            new() { Input = "input", InactivityTimeout = TimeSpan.FromSeconds(5) },
+            new() { Input = "input", Progress = (_, _) => ValueTask.CompletedTask },
+            new() { Input = "input", IncludeReasoningSummary = true },
+            new() { Input = "input", TotalTimeout = TimeSpan.Zero },
+            new() { Input = "input", MaxOutputTokens = 0 },
+            new() { Input = "input", Messages = [new(MessageRole.User, [new TextPart("hello")])] },
+            new(),
+            new() { Messages = [new(MessageRole.User, [new ImagePart { Url = "https://example.test/image.png" }])] },
+            new() { Messages = [new(MessageRole.User, [new TextPart("hello") { CacheBreakpoint = true }])] },
+            new() { Messages = [new(MessageRole.User, [new TextPart("hi")]), new(MessageRole.System, [new TextPart("late")])] },
+            new() { Input = "input", ModelSelection = new() { ModelId = "bad/model" } },
+            new() { Input = "input", ModelSelection = new() { ModelId = "gemini-test", ReasoningEffort = ReasoningEffort.Low } },
+        ];
+        foreach(var invalid in invalidRequests)
+        {
+            var result = await client.ExecuteAsync(noInstructionsTask, invalid with
+            {
+                Instructions = "Extract.",
+                CredentialResolver = _ => throw new InvalidOperationException(),
+            }, token);
+            Assert.Equal(StructuredErrorKind.InvalidRequest, result.Error!.Kind);
+        }
+    }
+
+    [Fact]
+    public async Task Dynamic_vocabularies_output_guidance_and_developer_messages_populate_system_instruction()
+    {
+        var task = StructuredTask.Create<TaggedAnswer>("Extract the tag.");
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var body = document.RootElement;
+            var systemParts = body.GetProperty("systemInstruction").GetProperty("parts");
+            Assert.Equal(3, systemParts.GetArrayLength());
+            Assert.Equal("Extract the tag.", systemParts[0].GetProperty("text").GetString());
+            Assert.Contains("alpha", systemParts[1].GetProperty("text").GetString(), StringComparison.Ordinal);
+            Assert.Equal("Developer guidance.", systemParts[2].GetProperty("text").GetString());
+            var enumValues = body.GetProperty("generationConfig").GetProperty("responseJsonSchema")
+                .GetProperty("properties").GetProperty("tag").GetProperty("enum");
+            Assert.Equal(["alpha", "beta"], enumValues.EnumerateArray().Select(x => x.GetString()).ToArray());
+            return ResponseEnvelopes.ToHttpResponse(Completed("{\"tag\":\"alpha\"}"));
+        }));
+        var client = Client(http);
+        var result = await client.ExecuteAsync(task, new StructuredRequest
+        {
+            Messages =
+            [
+                new(MessageRole.Developer, [new TextPart("Developer guidance.")]),
+                new(MessageRole.User, [new TextPart("Classify this.")]),
+            ],
+            Vocabularies = new Dictionary<string, IReadOnlyList<string>> { ["tags"] = ["beta", "alpha"] },
+            OutputSpecification = new(),
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal("alpha", result.EnsureSuccess().Tag);
+    }
+
+    [Fact]
+    public async Task Thought_signature_parts_are_skipped_while_unexpected_parts_fail()
+    {
+        var withSignature = JsonSerializer.SerializeToElement(new
+        {
+            responseId = "sig-response",
+            modelVersion = "gemini-3",
+            candidates = new[]
+            {
+                new
+                {
+                    finishReason = "STOP",
+                    content = new
+                    {
+                        parts = new object[]
+                        {
+                            new { thought = true, text = "internal reasoning" },
+                            new { text = "visible answer", thoughtSignature = "sig-1" },
+                            new { thoughtSignature = "sig-2" },
+                        },
+                    },
+                },
+            },
+        });
+        using var okHttp = new HttpClient(new Handler((_, _) => Task.FromResult(ResponseEnvelopes.ToHttpResponse(withSignature))));
+        var ok = await Client(okHttp).GenerateTextAsync(new() { Request = new() { Input = "input", CaptureOutputText = true } },
+            TestContext.Current.CancellationToken);
+        Assert.Equal("visible answer", ok.EnsureSuccess());
+        Assert.Equal("visible answer", ok.Metadata.OutputText);
+
+        var withFunctionCall = JsonSerializer.SerializeToElement(new
+        {
+            candidates = new[]
+            {
+                new
+                {
+                    finishReason = "STOP",
+                    content = new
+                    {
+                        parts = new object[]
+                        {
+                            new { text = "answer" },
+                            new { thoughtSignature = "sig-3", functionCall = new { name = "tool" } },
+                        },
+                    },
+                },
+            },
+        });
+        using var badHttp = new HttpClient(new Handler((_, _) => Task.FromResult(ResponseEnvelopes.ToHttpResponse(withFunctionCall))));
+        var bad = await Client(badHttp).GenerateTextAsync(new() { Request = new() { Input = "input" } },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(StructuredErrorKind.InvalidResponse, bad.Error!.Kind);
+    }
+
+    [Theory]
+    [InlineData("SAFETY", StructuredErrorKind.Refused)]
+    [InlineData("RECITATION", StructuredErrorKind.Refused)]
+    [InlineData("PROHIBITED_CONTENT", StructuredErrorKind.Refused)]
+    [InlineData("IMAGE_SAFETY", StructuredErrorKind.Refused)]
+    [InlineData("IMAGE_PROHIBITED_CONTENT", StructuredErrorKind.Refused)]
+    [InlineData("IMAGE_RECITATION", StructuredErrorKind.Refused)]
+    [InlineData("CONTINUATION", StructuredErrorKind.IncompleteOutput)]
+    public async Task Candidate_finish_reasons_are_classified(string finishReason, StructuredErrorKind expected)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            candidates = new[]
+            {
+                new
+                {
+                    finishReason,
+                    content = new { parts = new object[] { new { thought = true, text = "secret" }, new { text = "partial" } } },
+                },
+            },
+        });
+        using var http = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+        })));
+        var result = await Client(http).GenerateTextAsync(new() { Request = new() { Input = "input", CaptureOutputText = true } },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(expected, result.Error!.Kind);
+        if(expected == StructuredErrorKind.IncompleteOutput)
+            Assert.Equal("partial", result.Metadata.OutputText);
+        else
+            Assert.Null(result.Metadata.OutputText);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"googleapis.com","reason":"API_KEY_EXPIRED"}]}}""", StructuredErrorKind.Authentication, false)]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"bad argument"}}""", StructuredErrorKind.ProviderRejected, false)]
+    [InlineData(HttpStatusCode.Unauthorized, "{}", StructuredErrorKind.Authentication, false)]
+    [InlineData(HttpStatusCode.Forbidden, "{}", StructuredErrorKind.PermissionDenied, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, "{}", StructuredErrorKind.RateLimited, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "{}", StructuredErrorKind.ProviderUnavailable, true)]
+    public async Task Http_errors_classify_status_transience_and_retry_after(HttpStatusCode status, string body, StructuredErrorKind expected, bool transient)
+    {
+        var clock = new ReliabilityClock();
+        using var http = new HttpClient(new Handler((_, _) =>
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            if(status == HttpStatusCode.TooManyRequests)
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(clock.GetUtcNow().AddSeconds(7));
+
+            return Task.FromResult(response);
+        }));
+        var client = new GeminiClient(http, new() { ApiKey = "key", DefaultModel = new() { ModelId = "gemini-test" }, TimeProvider = clock });
+        var result = await client.GenerateTextAsync(new() { Request = new() { Input = "input" } }, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, result.Error!.Kind);
+        Assert.Equal(transient, result.Error.IsTransient);
+        Assert.Equal(status, result.Error.HttpStatusCode);
+        if(status == HttpStatusCode.TooManyRequests)
+            Assert.Equal(TimeSpan.FromSeconds(7), result.Error.RetryAfter);
+    }
+
+    [Fact]
+    public async Task Transport_size_limit_malformed_json_and_usage_warnings_are_handled()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var transportHttp = new HttpClient(new Handler((_, _) => throw new HttpRequestException("offline")));
+        var transport = await Client(transportHttp).GenerateTextAsync(new() { Request = new() { Input = "input" } }, token);
+        Assert.Equal(StructuredErrorKind.TransportFailure, transport.Error!.Kind);
+        Assert.True(transport.Error.IsTransient);
+
+        using var oversizedHttp = new HttpClient(new Handler((_, _) => Task.FromResult(ResponseEnvelopes.ToHttpResponse(Completed("answer")))));
+        var tinyClient = new GeminiClient(oversizedHttp, new() { ApiKey = "key", DefaultModel = new() { ModelId = "gemini-test" }, MaxResponseBytes = 16 });
+        Assert.Equal(StructuredErrorKind.InvalidResponse, (await tinyClient.GenerateTextAsync(new() { Request = new() { Input = "input" } }, token)).Error!.Kind);
+
+        var badUsage = """
+            {"usageMetadata":{"promptTokenCount":-5,"candidatesTokenCount":4,"totalTokenCount":4},"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"}]}}]}
+            """;
+        using var usageHttp = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(badUsage, Encoding.UTF8, "application/json"),
+        })));
+        var usageResult = await Client(usageHttp).GenerateTextAsync(new() { Request = new() { Input = "input" } }, token);
+        Assert.Equal("ok", usageResult.EnsureSuccess());
+        Assert.Null(usageResult.Metadata.Usage!.InputTokens);
+        Assert.Equal(4, usageResult.Metadata.Usage.OutputTokens);
+        Assert.Contains(usageResult.Warnings, x => x.Code == "InvalidUsage");
+    }
+
+    [Fact]
+    public async Task Deadline_before_send_aborts_without_http_and_abandoned_response_is_disposed()
+    {
+        var clock = new ReliabilityClock();
+        var token = TestContext.Current.CancellationToken;
+        using var neverHttp = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("HTTP should not be sent after deadline.")));
+        var budgetClient = new GeminiClient(neverHttp, new() { DefaultModel = new() { ModelId = "gemini-test" }, TimeProvider = clock, TotalTimeout = TimeSpan.FromSeconds(2) });
+        var expiredBeforeSend = await budgetClient.GenerateTextAsync(new()
+        {
+            Request = new()
+            {
+                Input = "input",
+                CredentialResolver = _ =>
+                {
+                    clock.Advance(TimeSpan.FromSeconds(2));
+                    return ValueTask.FromResult<string?>("key");
+                },
+            },
+        }, token);
+        Assert.Equal(StructuredErrorKind.DeadlineExceeded, expiredBeforeSend.Error!.Kind);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lateResponse = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var slowHttp = new HttpClient(new Handler((_, _) =>
+        {
+            started.TrySetResult();
+            return lateResponse.Task;
+        }));
+        var slowClient = new GeminiClient(slowHttp, new() { ApiKey = "key", DefaultModel = new() { ModelId = "gemini-test" }, TimeProvider = clock, TotalTimeout = TimeSpan.FromSeconds(2) });
+        var pending = slowClient.GenerateTextAsync(new() { Request = new() { Input = "input" } }, token);
+        await started.Task.WaitAsync(token);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(StructuredErrorKind.DeadlineExceeded, (await pending).Error!.Kind);
+
+        var probe = new ProbeContent();
+        lateResponse.SetResult(new(HttpStatusCode.OK) { Content = probe });
+        await probe.Disposed.Task.WaitAsync(token);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_throws_and_usage_observer_failure_records_warning()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        using var neverHttp = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("Unexpected HTTP request.")));
+        await Assert.ThrowsAsync<StructuredOperationCanceledException>(() =>
+            Client(neverHttp).GenerateTextAsync(new() { Request = new() { Input = "input" } }, cancelled.Token));
+
+        using var okHttp = new HttpClient(new Handler((_, _) => Task.FromResult(ResponseEnvelopes.ToHttpResponse(Completed("answer")))));
+        var result = await Client(okHttp).GenerateTextAsync(new()
+        {
+            Request = new()
+            {
+                Input = "input",
+                UsageObserver = (_, _) => throw new InvalidOperationException("private observer error"),
+            },
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal("answer", result.EnsureSuccess());
+        var warning = Assert.Single(result.Warnings);
+        Assert.Equal("UsageObserverFailed", warning.Code);
+        Assert.DoesNotContain("private observer error", warning.Message, StringComparison.Ordinal);
+    }
+
+    static HttpMessageHandler UnwrapPrimary(HttpMessageHandler handler)
+    {
+        while(handler is DelegatingHandler delegating && delegating.InnerHandler is not null)
+            handler = delegating.InnerHandler;
+
+        return handler;
+    }
+
     static GeminiClient Client(HttpClient http) => new(http, new() { ApiKey = "client-key", DefaultModel = new() { ModelId = "gemini-test" } });
 
     static JsonElement Completed(string text) => JsonSerializer.SerializeToElement(new
@@ -210,6 +613,33 @@ public sealed class GeminiClientTests
     });
 
     public sealed record Answer(string Value);
+
+    public sealed record TaggedAnswer([property: DynamicVocabulary("tags")] string Tag);
+
+    sealed class RecordingUsageObserver(ConcurrentBag<StructuredUsageEvent> observed) : IStructuredUsageObserver
+    {
+        public ValueTask ObserveAsync(StructuredUsageEvent usage, CancellationToken cancellationToken)
+        {
+            observed.Add(usage);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    sealed class ProbeContent : HttpContent
+    {
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.CompletedTask;
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return true;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            Disposed.TrySetResult();
+        }
+    }
 
     sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {

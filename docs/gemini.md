@@ -46,7 +46,10 @@ the `x-goog-api-key` header. When constructing `GeminiClient` directly or
 replacing its hosted HTTP handler, disable automatic redirects on that handler.
 
 ```csharp
-using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+{
+    Timeout = Timeout.InfiniteTimeSpan,
+};
 var client = new GeminiClient(http, new GeminiOptions
 {
     DefaultModel = new() { ModelId = modelId },
@@ -67,7 +70,12 @@ text input or ordered text messages. Leading system and developer messages map
 to Gemini's system instruction, and assistant messages map to the model role.
 Typed execution sends the Structly-generated JSON schema and validates the
 returned JSON locally, including constraints the provider may ignore. Usage
-metadata includes the token counts reported by Gemini.
+metadata maps Gemini's reported token counts without computing totals:
+`promptTokenCount` to `InputTokens`, `candidatesTokenCount` to `OutputTokens`,
+`thoughtsTokenCount` to `ReasoningTokens`, `cachedContentTokenCount` to
+`CachedInputTokens`, and `totalTokenCount` to `TotalTokens`. Because Gemini
+reports `candidatesTokenCount` separately from `thoughtsTokenCount`,
+`OutputTokens` excludes `ReasoningTokens`.
 
 This version supports non-streaming generation. Streaming controls, reasoning
 controls, and non-text message parts return `InvalidRequest`. The client
