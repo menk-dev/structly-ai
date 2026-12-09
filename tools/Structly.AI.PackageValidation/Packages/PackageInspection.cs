@@ -61,21 +61,16 @@ static class PackageInspection
         Require(reader.Documents.All(x => !reader.GetString(reader.GetDocument(x).Name).Contains("/ref", StringComparison.Ordinal)), "Reference source in symbols.");
         Console.WriteLine($"Package metadata, contents, XML, symbols and source information passed ({version}).");
 
-        using var openAiPackage = ZipFile.OpenRead(Path.Combine(packages, $"Structly.AI.OpenAI.{version}.nupkg"));
-        using var openAiSymbols = ZipFile.OpenRead(Path.Combine(packages, $"Structly.AI.OpenAI.{version}.snupkg"));
-        ValidateCompanionPackage(openAiPackage, openAiSymbols, "Structly.AI.OpenAI", version, root);
-        var openAiMetadata = ReadXml(openAiPackage, "Structly.AI.OpenAI.nuspec");
-        var openAiNs = openAiMetadata.Root!.Name.Namespace;
-        var openAiDependency = openAiMetadata.Descendants(openAiNs + "dependency").Single();
-        Require(openAiDependency.Attribute("id")?.Value == "Structly.AI" && openAiDependency.Attribute("version")?.Value.Trim('[', ']') == version, "OpenAI must depend only on matching core.");
-
-        using var mistralPackage = ZipFile.OpenRead(Path.Combine(packages, $"Structly.AI.Mistral.{version}.nupkg"));
-        using var mistralSymbols = ZipFile.OpenRead(Path.Combine(packages, $"Structly.AI.Mistral.{version}.snupkg"));
-        ValidateCompanionPackage(mistralPackage, mistralSymbols, "Structly.AI.Mistral", version, root);
-        var mistralMetadata = ReadXml(mistralPackage, "Structly.AI.Mistral.nuspec");
-        var mistralNs = mistralMetadata.Root!.Name.Namespace;
-        var mistralDependency = mistralMetadata.Descendants(mistralNs + "dependency").Single();
-        Require(mistralDependency.Attribute("id")?.Value == "Structly.AI" && mistralDependency.Attribute("version")?.Value.Trim('[', ']') == version, "Mistral must depend only on matching core.");
+        foreach(var provider in new[] { "Structly.AI.OpenAI", "Structly.AI.Mistral", "Structly.AI.Gemini" })
+        {
+            using var providerPackage = ZipFile.OpenRead(Path.Combine(packages, $"{provider}.{version}.nupkg"));
+            using var providerSymbols = ZipFile.OpenRead(Path.Combine(packages, $"{provider}.{version}.snupkg"));
+            ValidateCompanionPackage(providerPackage, providerSymbols, provider, version, root);
+            var providerMetadata = ReadXml(providerPackage, $"{provider}.nuspec");
+            var dependency = providerMetadata.Descendants(providerMetadata.Root!.Name.Namespace + "dependency").Single();
+            Require(dependency.Attribute("id")?.Value == "Structly.AI" && dependency.Attribute("version")?.Value.Trim('[', ']') == version,
+                $"{provider} must depend only on matching core.");
+        }
 
         using var hostingPackage = ZipFile.OpenRead(Path.Combine(packages, $"Structly.AI.Hosting.{version}.nupkg"));
         var hostingMetadata = ReadXml(hostingPackage, "Structly.AI.Hosting.nuspec");

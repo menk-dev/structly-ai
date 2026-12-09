@@ -101,6 +101,9 @@ public static class StructlyAiServiceCollectionExtensions
             services.AddSingleton<IValidateOptions<TOptions>>(new ProviderValidator<TClient, TOptions>(descriptor.Factory));
             var httpBuilder = services.AddHttpClient(typeof(TClient).FullName!, http => http.Timeout = Timeout.InfiniteTimeSpan)
                 .AddTypedClient<TClient>((http, provider) => descriptor.Factory.Create(http, provider.GetRequiredService<IOptionsMonitor<TOptions>>().CurrentValue));
+            if(descriptor.DisableAutomaticRedirects)
+                httpBuilder.ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+
             services.AddKeyedTransient<IStructuredClient>(descriptor.SectionName, (provider, _) => provider.GetRequiredService<TClient>());
             Registered.Add((descriptor.SectionName, typeof(TClient), httpBuilder));
         }

@@ -18,6 +18,14 @@ dotnet add package Structly.AI.Mistral --version 0.12.0
 
 See the [Mistral guide](mistral.md) for configuration and supported operations.
 
+For Gemini, use `Structly.AI.Gemini`:
+
+```sh
+dotnet add package Structly.AI.Gemini --version 0.12.0
+```
+
+See the [Gemini guide](gemini.md) for configuration, caller-supplied keys and supported operations.
+
 For ASP.NET Core and Generic Host, install the hosting package, which also installs the core:
 
 ```sh
