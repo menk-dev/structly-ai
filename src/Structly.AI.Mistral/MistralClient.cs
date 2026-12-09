@@ -1,14 +1,17 @@
+using Structly.AI.Embeddings;
+using Structly.AI.Imaging;
+using Structly.AI.Providers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace Structly.AI.Mistral;
 
 /// <summary>Executes Mistral operations using a caller-owned HTTP client.</summary>
-public sealed partial class MistralClient : IStructuredClient
+public sealed partial class MistralClient : IStructuredClient, ITextClient, IConversationClient, IEmbeddingClient, IImageClient
 {
     readonly HttpClient _http;
     readonly Uri _baseAddress;
-    readonly ModelSelection _defaultModel;
+    readonly ModelSelection? _defaultModel;
     readonly Dictionary<string, ModelSelection> _profiles;
     readonly TimeSpan _totalTimeout;
     readonly TimeSpan? _inactivityTimeout;
@@ -25,30 +28,27 @@ public sealed partial class MistralClient : IStructuredClient
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(options.DefaultModel);
         ArgumentNullException.ThrowIfNull(options.Profiles);
         ArgumentNullException.ThrowIfNull(options.EmbeddingProfiles);
         ArgumentNullException.ThrowIfNull(options.ImageProfiles);
-        ArgumentNullException.ThrowIfNull(options.TimeProvider);
-        if(options.BaseAddress is not { IsAbsoluteUri: true } address || address.Scheme is not ("http" or "https") ||
-            !address.AbsolutePath.EndsWith('/') || address.Query.Length > 0 || address.Fragment.Length > 0 || address.UserInfo.Length > 0 ||
-            !ValidTimeout(options.TotalTimeout) || options.InactivityTimeout <= TimeSpan.Zero || options.MaxResponseBytes <= 0 || options.MaxImageResponseBytes <= 0)
-            throw new ArgumentException("Invalid Mistral transport settings.", nameof(options));
+        ProviderSettings.ValidateTransport(options.BaseAddress, options.TimeProvider, options.TotalTimeout,
+            options.InactivityTimeout, options.MaxResponseBytes, options.MaxImageResponseBytes);
 
-        _profiles = SnapshotProfiles(options.Profiles, true);
-        _embeddingProfiles = SnapshotProfiles(options.EmbeddingProfiles, false);
+        _profiles = ProviderSettings.SnapshotProfiles(options.Profiles, allowReasoning: true);
+        _embeddingProfiles = ProviderSettings.SnapshotProfiles(options.EmbeddingProfiles, allowReasoning: false);
+        _imageProfiles = ProviderSettings.SnapshotProfiles(options.ImageProfiles, allowReasoning: false);
         _defaultModel = options.DefaultModel;
-        _imageProfiles = SnapshotProfiles(options.ImageProfiles, false);
-        _ = SelectModel(_defaultModel);
+        if(_defaultModel is not null)
+            _ = SelectModel(_defaultModel);
+
         _http = httpClient;
-        _baseAddress = address;
+        _baseAddress = options.BaseAddress;
         _totalTimeout = options.TotalTimeout;
         _inactivityTimeout = options.InactivityTimeout;
         _clock = options.TimeProvider;
         _maxResponseBytes = options.MaxResponseBytes;
         _maxImageResponseBytes = options.MaxImageResponseBytes;
-        _credentials = options.CredentialResolver ?? (String.IsNullOrWhiteSpace(options.ApiKey)
-            ? options.UseEnvironmentApiKey ? Credentials.FromEnvironment("MISTRAL_API_KEY") : null : Credentials.FromStatic(options.ApiKey));
+        _credentials = ProviderSettings.ResolveCredentialResolver(options.CredentialResolver, options.ApiKey, options.UseEnvironmentApiKey, "MISTRAL_API_KEY");
         _usageObserver = options.UsageObserver;
     }
 
@@ -111,32 +111,8 @@ public sealed partial class MistralClient : IStructuredClient
                 }).ConfigureAwait(false);
         }, caller, schemaName);
 
-    static bool ValidTimeout(TimeSpan timeout) => timeout > TimeSpan.Zero && timeout <= TimeSpan.FromHours(24);
-
-    static Dictionary<string, ModelSelection> SnapshotProfiles(Dictionary<string, ModelSelection> profiles, bool allowReasoning)
-    {
-        var snapshot = new Dictionary<string, ModelSelection>(profiles, StringComparer.Ordinal);
-        foreach(var (name, model) in snapshot)
-        {
-            if(String.IsNullOrWhiteSpace(name) || model is null || model.ModelId is null || !allowReasoning && model.ReasoningEffort is not null)
-                throw new ArgumentException("Profiles require a name and explicit model supporting the operation.");
-
-            model.Validate();
-        }
-
-        return snapshot;
-    }
-
-    ModelSelection SelectModel(ModelSelection selection, Dictionary<string, ModelSelection>? profiles = null)
-    {
-        selection.Validate();
-        if(selection.ProfileName is not { } profile)
-            return selection;
-
-        return (profiles ?? _profiles).TryGetValue(profile, out var model)
-            ? model with { ReasoningEffort = selection.ReasoningEffort ?? model.ReasoningEffort }
-            : throw new ArgumentException("Unknown model profile.");
-    }
+    ModelSelection SelectModel(ModelSelection? selection, IReadOnlyDictionary<string, ModelSelection>? profiles = null)
+        => ProviderSettings.SelectModel(selection, profiles ?? _profiles);
 
     static string? StringValue(JsonElement root, string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 

@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text;
 using System.Text.Json;
 
@@ -6,7 +7,7 @@ namespace Structly.AI.OpenAI;
 public sealed partial class OpenAiClient
 {
     static async ValueTask<StructuredResult<T>> ProcessResponse<T>(JsonElement root, StructuredRequest request,
-        OpenAiExecution execution, Func<string, StructuredMetadata, StructuredResult<T>> readOutput,
+        ProviderExecution execution, Func<string, StructuredMetadata, StructuredResult<T>> readOutput,
         bool prewarm = false, T? prewarmValue = default)
     {
         StructuredResult<T> Fail(StructuredErrorKind kind, bool transient = false) => LocalFailure<T>(execution, kind, transient);
@@ -76,7 +77,7 @@ public sealed partial class OpenAiClient
 
         execution.Metadata = execution.Metadata with
         {
-            OutputText = ResponseOptions(request).CaptureOutputText ? text.ToString() : null,
+            OutputText = request.CaptureOutputText || ResponseOptions(request).CaptureOutputText ? text.ToString() : null,
             ReasoningSummary = summaries.Count > 0 ? String.Join("\n", summaries) : null,
         };
         if(ProviderStatusFailure() is { } statusFailure)

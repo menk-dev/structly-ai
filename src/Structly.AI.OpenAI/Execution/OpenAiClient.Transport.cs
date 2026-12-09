@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -8,42 +9,20 @@ namespace Structly.AI.OpenAI;
 public sealed partial class OpenAiClient
 {
     async Task<StructuredResult<T>> Send<T>(Dictionary<string, object?> payload, string endpoint,
-        StructuredRequest request, OpenAiExecution execution,
+        StructuredRequest request, ProviderExecution execution,
         Func<CancellationToken, ValueTask<string?>>? taskCredential,
         Func<JsonElement, ValueTask<StructuredResult<T>>> process)
     {
         var cancellationToken = execution.Token;
         var warnings = execution.Warnings;
-        StructuredResult<T> Fail(StructuredErrorKind kind, bool transient = false, HttpStatusCode? status = null, TimeSpan? retry = null) =>
-            StructuredResult<T>.Failure(new StructuredError
-            {
-                Kind = kind,
-                Message = $"Structured operation failed: {kind}.",
-                IsTransient = transient,
-                HttpStatusCode = status,
-                RetryAfter = retry,
-            }, execution.Metadata, warnings);
+        StructuredResult<T> Fail(StructuredErrorKind kind, bool transient = false, HttpStatusCode? status = null, TimeSpan? retry = null)
+            => execution.CreateFailure<T>(kind, transient, status: status, retryAfter: retry);
+
         execution.CheckCancellation();
-        string? credential;
-        try
-        {
-            var resolver = request.CredentialResolver ?? taskCredential ?? _options.CredentialResolver;
-            credential = resolver is null ? null : await execution.Await(resolver(cancellationToken).AsTask()).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch(Exception exception) when(exception is not OutOfMemoryException and not StackOverflowException)
-        {
-            return Fail(StructuredErrorKind.Authentication);
-        }
-
-        if(String.IsNullOrWhiteSpace(credential))
-            return Fail(StructuredErrorKind.CredentialsMissing);
-
-        if(credential.Any(c => c < 33 || c > 126))
-            return Fail(StructuredErrorKind.Authentication);
+        var (credential, credentialFailure) = await ProviderTransport.ResolveCredentialAsync(
+            execution, request.CredentialResolver ?? taskCredential ?? _options.CredentialResolver).ConfigureAwait(false);
+        if(credentialFailure is { } failureKind)
+            return Fail(failureKind);
 
         using var message = new HttpRequestMessage(HttpMethod.Post, new Uri(_options.BaseAddress, endpoint));
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
@@ -74,16 +53,7 @@ public sealed partial class OpenAiClient
                 {
                     var limit = endpoint == "images/generations" ? _options.MaxImageResponseBytes : _options.MaxResponseBytes;
                     using var buffer = new MemoryStream();
-                    var chunk = new byte[8192];
-                    int count;
-                    while((count = await execution.Await(stream.ReadAsync(chunk, cancellationToken).AsTask()).ConfigureAwait(false)) != 0)
-                    {
-                        if(buffer.Length + count > limit)
-                            return response.IsSuccessStatusCode ? Fail(StructuredErrorKind.InvalidResponse) : HttpFailure(null);
-
-                        buffer.Write(chunk, 0, count);
-                    }
-
+                    await ProviderTransport.CopyLimitedAsync(stream, buffer, limit, execution).ConfigureAwait(false);
                     document = JsonDocument.Parse(buffer.ToArray());
                 }
             }
@@ -99,7 +69,7 @@ public sealed partial class OpenAiClient
                 {
                     ResponseId = Text(root, "id") ?? execution.Metadata.ResponseId,
                     ResolvedModel = Text(root, "model") ?? execution.Metadata.ResolvedModel,
-                    RawResponse = ResponseOptions(request).CaptureRawResponse ? root : null,
+                    RawResponse = request.CaptureRawResponse || ResponseOptions(request).CaptureRawResponse ? root : null,
                     Usage = ParseUsage(root, warnings),
                     CacheDiagnostics = ParseCacheDiagnostics(root, warnings),
                 };
@@ -114,12 +84,10 @@ public sealed partial class OpenAiClient
 
             StructuredResult<T> HttpFailure(string? code)
             {
-                var status = (int)response.StatusCode;
-                var kind = ClassifyStatus(status);
-                var retry = response.Headers.RetryAfter;
-                var delay = retry?.Delta ?? (retry?.Date is { } date ? date - _options.TimeProvider.GetUtcNow() : (TimeSpan?)null);
+                var kind = ProviderTransport.ClassifyHttpStatus(response.StatusCode);
+                var delay = ProviderTransport.GetRetryAfter(response, _options.TimeProvider);
                 return Fail(kind, kind == StructuredErrorKind.ProviderUnavailable || kind == StructuredErrorKind.RateLimited && code != "insufficient_quota",
-                    response.StatusCode, delay < TimeSpan.Zero ? TimeSpan.Zero : delay);
+                    response.StatusCode, delay);
             }
         }
         catch(OperationCanceledException) when(!cancellationToken.IsCancellationRequested)
@@ -135,5 +103,4 @@ public sealed partial class OpenAiClient
             return Fail(StructuredErrorKind.TransportFailure, true);
         }
     }
-
 }

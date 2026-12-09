@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text;
 using System.Text.Json;
 
@@ -11,7 +12,7 @@ public sealed partial class OpenAiClient
     public Task<StructuredResult<OpenAiBatch>> CreateBatchAsync(string inputFileId, string endpoint, BatchOperationOptions? options = null, CancellationToken cancellationToken = default)
         => BatchOperation(options, "CreateBatch", execution => CreateBatch(inputFileId, endpoint, options, execution), cancellationToken);
 
-    Task<StructuredResult<OpenAiBatch>> CreateBatch(string inputFileId, string endpoint, BatchOperationOptions? options, OpenAiExecution execution)
+    Task<StructuredResult<OpenAiBatch>> CreateBatch(string inputFileId, string endpoint, BatchOperationOptions? options, ProviderExecution execution)
     {
         if(String.IsNullOrWhiteSpace(inputFileId) || endpoint is not ("/v1/responses" or "/v1/embeddings"))
             return Task.FromResult(InvalidOptions<OpenAiBatch>(execution));
@@ -22,7 +23,7 @@ public sealed partial class OpenAiClient
     /// <summary>Gets the current provider batch state without polling.</summary>
     public Task<StructuredResult<OpenAiBatch>> GetBatchAsync(string batchId, BatchOperationOptions? options = null, CancellationToken cancellationToken = default)
         => BatchOperation(options, "GetBatch", execution => GetBatch(batchId, options, execution), cancellationToken);
-    Task<StructuredResult<OpenAiBatch>> GetBatch(string id, BatchOperationOptions? options, OpenAiExecution execution)
+    Task<StructuredResult<OpenAiBatch>> GetBatch(string id, BatchOperationOptions? options, ProviderExecution execution)
         => BatchHttp(HttpMethod.Get, "batches/" + RemoteId(id), null, options, execution, async r => ReadBatch(await ReadBatchEnvelope(r, execution).ConfigureAwait(false)));
 
     /// <summary>Requests batch cancellation; partial terminal results remain importable.</summary>

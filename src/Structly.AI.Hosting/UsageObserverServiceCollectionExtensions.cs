@@ -15,12 +15,18 @@ public static class UsageObserverServiceCollectionExtensions
         if(!builder.Services.Any(descriptor => descriptor.ServiceType == typeof(StructlyAi)))
             throw new ArgumentException("Usage observers require a Structly provider registration.", nameof(builder));
 
-        if(builder.Services.Any(descriptor => descriptor.ServiceType == typeof(ScopedUsageObserver)))
+        RegisterUsageObserver<TObserver>(builder.Services);
+        return builder;
+    }
+
+    internal static void RegisterUsageObserver<TObserver>(IServiceCollection services)
+        where TObserver : class, IStructuredUsageObserver
+    {
+        if(services.Any(descriptor => descriptor.ServiceType == typeof(ScopedUsageObserver)))
             throw new InvalidOperationException("A usage observer is already registered.");
 
-        builder.Services.TryAddScoped<TObserver>();
-        builder.Services.AddSingleton(new ScopedUsageObserver(typeof(TObserver)));
-        return builder;
+        services.TryAddScoped<TObserver>();
+        services.AddSingleton(new ScopedUsageObserver(typeof(TObserver)));
     }
 
 }

@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -22,7 +23,7 @@ public sealed partial class MistralClient
         BatchOperationOptions? options = null, CancellationToken cancellationToken = default)
         => BatchOperation(options, "CreateBatch", execution => CreateBatch(inputFileId, endpoint, model, options, execution), cancellationToken);
 
-    Task<StructuredResult<MistralBatch>> CreateBatch(string fileId, string endpoint, ModelSelection model, BatchOperationOptions? options, MistralExecution execution)
+    Task<StructuredResult<MistralBatch>> CreateBatch(string fileId, string endpoint, ModelSelection model, BatchOperationOptions? options, ProviderExecution execution)
     {
         RemoteId(fileId);
         if(endpoint is not ("/v1/chat/completions" or "/v1/embeddings") || model is null)
@@ -40,7 +41,7 @@ public sealed partial class MistralClient
     public Task<StructuredResult<MistralBatch>> GetBatchAsync(string batchId, BatchOperationOptions? options = null, CancellationToken cancellationToken = default)
         => BatchOperation(options, "GetBatch", execution => GetBatch(batchId, options, execution), cancellationToken);
 
-    Task<StructuredResult<MistralBatch>> GetBatch(string id, BatchOperationOptions? options, MistralExecution execution)
+    Task<StructuredResult<MistralBatch>> GetBatch(string id, BatchOperationOptions? options, ProviderExecution execution)
         => BatchHttp(HttpMethod.Get, "batch/jobs/" + RemoteId(id), null, options, execution,
             async response => ReadBatch(await ReadBatchEnvelope(response, execution).ConfigureAwait(false)));
 

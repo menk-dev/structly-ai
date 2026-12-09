@@ -44,6 +44,26 @@ public sealed class ResponseEnvelopeTests
         Assert.Throws<ArgumentException>(() => ResponseEnvelopes.CompleteFromRequest("{}", "{}"));
     }
 
+    [Fact]
+    public void CompletionSupportsDirectSchemaChatCompletionsAndGeminiRequests()
+    {
+        var task = StructuredTask.Create<Answer>("Extract");
+        var direct = ResponseEnvelopes.CompleteFromSchema(task.CreateSchema(), "{\"value\":\"direct\"}");
+        Assert.Equal("direct", direct.GetProperty("value").GetString());
+
+        var chatRequest = JsonSerializer.Serialize(new
+        {
+            response_format = new { type = "json_schema", json_schema = new { name = "answer", schema = task.CreateSchema() } },
+        });
+        Assert.Equal("chat", ResponseEnvelopes.CompleteFromRequest(chatRequest, "{\"value\":\"chat\"}").GetProperty("value").GetString());
+
+        var geminiRequest = JsonSerializer.Serialize(new
+        {
+            generationConfig = new { responseMimeType = "application/json", responseJsonSchema = task.CreateSchema() },
+        });
+        Assert.Equal("gemini", ResponseEnvelopes.CompleteFromRequest(geminiRequest, "{\"value\":\"gemini\"}").GetProperty("value").GetString());
+    }
+
     [Theory]
     [InlineData("{\"type\":\"integer\",\"minimum\":0}", "-1e-30")]
     [InlineData("{\"type\":\"integer\"}", "1.00000000000000001")]

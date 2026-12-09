@@ -1,4 +1,4 @@
-namespace Structly.AI.OpenAI;
+namespace Structly.AI;
 
 /// <summary>A batch item identity and its output or failure.</summary>
 public sealed class BatchItemResult<T>
@@ -14,6 +14,7 @@ public sealed class BatchItemResult<T>
 
     /// <summary>Gets the application custom ID.</summary>
     public string CustomId { get; }
+
     /// <summary>Gets the output or failure with retained metadata.</summary>
     public StructuredResult<T> Result { get; }
 }

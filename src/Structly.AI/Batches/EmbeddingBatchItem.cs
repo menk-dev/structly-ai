@@ -1,6 +1,6 @@
 using Structly.AI.Embeddings;
 
-namespace Structly.AI.OpenAI;
+namespace Structly.AI;
 
 /// <summary>One embedding request with a unique application custom ID.</summary>
 public sealed record EmbeddingBatchItem(string CustomId, EmbeddingRequest Request);

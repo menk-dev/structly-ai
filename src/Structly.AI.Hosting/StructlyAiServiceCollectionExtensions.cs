@@ -1,17 +1,18 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using System.Collections.Frozen;
 
 namespace Structly.AI.Hosting;
 
 /// <summary>Registers provider clients and named structured tasks.</summary>
 public static class StructlyAiServiceCollectionExtensions
 {
-    /// <summary>Registers one provider and immutable named tasks.</summary>
+    /// <summary>Registers one or more providers and immutable named tasks.</summary>
     public static IHttpClientBuilder AddStructlyAi(this IServiceCollection services, Action<StructlyAiBuilder> configure)
         => AddStructlyAi(services, new ConfigurationBuilder().Build(), configure);
 
-    /// <summary>Registers one provider and immutable named tasks.</summary>
+    /// <summary>Registers one or more providers and immutable named tasks.</summary>
     public static IHttpClientBuilder AddStructlyAi(this IServiceCollection services, IConfiguration configuration,
         Action<StructlyAiBuilder> configure, string sectionName = "Structly")
     {
@@ -23,7 +24,7 @@ public static class StructlyAiServiceCollectionExtensions
             throw new InvalidOperationException("StructlyAi is already registered.");
 
         var builder = new StructlyAiBuilder();
-        System.Collections.Frozen.FrozenDictionary<string, object> tasks;
+        FrozenDictionary<string, object> tasks;
         try
         {
             configure(builder);
@@ -34,14 +35,54 @@ public static class StructlyAiServiceCollectionExtensions
         }
 
         var visitor = new ProviderVisitor(services, configuration.GetSection(sectionName));
-        builder.VisitProvider(visitor);
-        services.AddSingleton(provider => new StructlyAi(provider.GetRequiredService<IServiceScopeFactory>(), tasks));
-        return visitor.HttpBuilder!;
+        builder.VisitProviders(visitor);
+        foreach(var (providerName, configureHttp) in builder.HttpConfigurations)
+        {
+            if(providerName is null)
+            {
+                foreach(var registered in visitor.Registered)
+                    configureHttp(registered.HttpBuilder);
+            }
+            else if(visitor.TryGetBuilder(providerName, out var target))
+                configureHttp(target);
+            else
+                throw new InvalidOperationException($"No Structly provider named '{providerName}' is registered.");
+        }
+
+        builder.RegisterUsageObserver(services);
+
+        var defaultEntry = builder.DefaultProvider is { } defaultName
+            ? visitor.Registered.Single(x => String.Equals(x.Name, defaultName, StringComparison.OrdinalIgnoreCase))
+            : visitor.Registered.Count == 1 ? visitor.Registered[0] : default;
+
+        if(defaultEntry.ClientType is not null)
+            services.AddTransient<IStructuredClient>(provider => (IStructuredClient)provider.GetRequiredService(defaultEntry.ClientType));
+
+        var providerMap = visitor.Registered.ToFrozenDictionary(x => x.Name, x => x.ClientType, StringComparer.OrdinalIgnoreCase);
+        var providerNames = Array.AsReadOnly(visitor.Registered.Select(x => x.Name).ToArray());
+        services.AddSingleton(provider => new StructlyAi(provider.GetRequiredService<IServiceScopeFactory>(), tasks, providerMap, providerNames, defaultEntry.Name));
+        return defaultEntry.HttpBuilder ?? visitor.Registered[0].HttpBuilder;
     }
 
     sealed class ProviderVisitor(IServiceCollection services, IConfiguration section) : IAiProviderVisitor
     {
-        public IHttpClientBuilder? HttpBuilder { get; set; }
+        public List<(string Name, Type ClientType, IHttpClientBuilder HttpBuilder)> Registered { get; } = [];
+
+        public bool TryGetBuilder(string providerName, out IHttpClientBuilder builder)
+        {
+            foreach(var entry in Registered)
+            {
+                if(String.Equals(entry.Name, providerName, StringComparison.OrdinalIgnoreCase))
+                {
+                    builder = entry.HttpBuilder;
+                    return true;
+                }
+            }
+
+            builder = null!;
+            return false;
+        }
+
         /// <summary>Registers the selected concrete provider types.</summary>
         public void Visit<TClient, TOptions>(AiProviderDescriptor<TClient, TOptions> descriptor, Action<TOptions>? configure)
             where TClient : class, IStructuredClient where TOptions : class, new()
@@ -58,9 +99,10 @@ public static class StructlyAiServiceCollectionExtensions
 
             options.ValidateOnStart();
             services.AddSingleton<IValidateOptions<TOptions>>(new ProviderValidator<TClient, TOptions>(descriptor.Factory));
-            HttpBuilder = services.AddHttpClient(typeof(TClient).FullName!, http => http.Timeout = Timeout.InfiniteTimeSpan)
+            var httpBuilder = services.AddHttpClient(typeof(TClient).FullName!, http => http.Timeout = Timeout.InfiniteTimeSpan)
                 .AddTypedClient<TClient>((http, provider) => descriptor.Factory.Create(http, provider.GetRequiredService<IOptionsMonitor<TOptions>>().CurrentValue));
-            services.AddTransient<IStructuredClient>(provider => provider.GetRequiredService<TClient>());
+            services.AddKeyedTransient<IStructuredClient>(descriptor.SectionName, (provider, _) => provider.GetRequiredService<TClient>());
+            Registered.Add((descriptor.SectionName, typeof(TClient), httpBuilder));
         }
     }
 

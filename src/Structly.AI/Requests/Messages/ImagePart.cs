@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI;
 
 /// <summary>An image URL or base64 data URL. The library never downloads it.</summary>
@@ -9,11 +11,8 @@ public sealed record ImagePart : ContentPart
         if(!Enum.IsDefined(detail))
             throw new ArgumentOutOfRangeException(nameof(detail));
 
-        var detected = bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ? "image/png" :
-            bytes.StartsWith(new byte[] { 255, 216, 255 }) ? "image/jpeg" :
-            bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8) ? "image/gif" :
-            bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8) ? "image/webp" :
-            throw new ArgumentException("Expected PNG, JPEG, WebP or GIF image bytes.", nameof(bytes));
+        var detected = ImageValidation.DetectMediaType(bytes)
+            ?? throw new ArgumentException("Expected PNG, JPEG, WebP or GIF image bytes.", nameof(bytes));
         if(contentType is not null && !String.Equals(contentType.Trim(), detected, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Content type must match the detected image format.", nameof(contentType));
 

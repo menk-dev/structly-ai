@@ -13,8 +13,8 @@ public sealed record OpenAiClientOptions
     public Func<StructuredUsageEvent, CancellationToken, ValueTask>? UsageObserver { get; init; }
     /// <summary>Gets the clock used for monotonic budgets and provider retry dates.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
-    /// <summary>Gets required default model selection.</summary>
-    public required ModelSelection DefaultModel { get; init; }
+    /// <summary>Gets optional default model selection. When omitted, each task or request must supply a model.</summary>
+    public ModelSelection? DefaultModel { get; init; }
     /// <summary>Gets named response model profiles, each selecting an explicit ID.</summary>
     public IReadOnlyDictionary<string, ModelSelection> Profiles { get; init; } = new Dictionary<string, ModelSelection>();
     /// <summary>Gets named embedding model profiles, selecting explicit IDs without reasoning.</summary>

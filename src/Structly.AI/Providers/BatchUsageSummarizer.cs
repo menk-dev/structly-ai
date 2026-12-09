@@ -1,9 +1,21 @@
-namespace Structly.AI.Mistral;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
-public sealed partial class MistralClient
+namespace Structly.AI.Providers;
+
+/// <summary>Shared batch usage aggregation and schema fingerprinting helpers for provider clients.</summary>
+public static class BatchUsageSummarizer
 {
-    static IReadOnlyList<BatchUsageSummary> SummarizeBatchUsage<T>(IReadOnlyList<BatchItemResult<T>> items, List<StructuredWarning> warnings)
+    /// <summary>Computes a SHA-256 hex fingerprint of an emitted JSON schema.</summary>
+    public static string FingerprintSchema(JsonElement schema)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(schema.GetRawText())));
+
+    /// <summary>Aggregates reported token counts and coverage grouped by resolved or requested model.</summary>
+    public static IReadOnlyList<BatchUsageSummary> Summarize<T>(IReadOnlyList<BatchItemResult<T>> items, IList<StructuredWarning> warnings)
     {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(warnings);
         var summaries = new List<BatchUsageSummary>();
         foreach(var group in items.GroupBy(item => item.Result.Metadata.ResolvedModel ?? item.Result.Metadata.RequestedModel!, StringComparer.Ordinal))
         {
@@ -12,7 +24,7 @@ public sealed partial class MistralClient
             long? Sum(Func<StructuredUsage, long?> select, int index, string field)
             {
                 long sum = 0;
-                bool overflow = false;
+                var overflow = false;
                 foreach(var item in usage)
                 {
                     if(select(item) is not { } count)

@@ -19,7 +19,8 @@ public sealed partial class MistralClient
         var configuration = backend.Resolve(new()
         {
             Instructions = options?.Instructions ?? output.Task.Instructions!,
-            ModelSelection = options?.ModelSelection ?? output.Task.ModelSelection ?? _defaultModel,
+            ModelSelection = options?.ModelSelection ?? output.Task.ModelSelection ?? _defaultModel
+                ?? throw new ArgumentException("Conversation requires instructions and a model; reasoning summaries are unsupported."),
             IncludeReasoningSummary = options?.IncludeReasoningSummary ?? false,
         });
         return new(output, configuration, backend);

@@ -108,7 +108,7 @@ static class PackageInspection
         Require(testingDetails.Element(testingNs + "license")?.Value == "MIT", "Unexpected testing license.");
         Require(testingDetails.Descendants(testingNs + "group").Single().Attribute("targetFramework")?.Value == "net10.0", "Unexpected testing framework.");
         var testingDependency = testingDetails.Descendants(testingNs + "dependency").Single();
-        Require(testingDependency.Attribute("id")?.Value == "Structly.AI.OpenAI" && testingDependency.Attribute("version")?.Value.Trim('[', ']') == version, "Testing must depend only on matching OpenAI.");
+        Require(testingDependency.Attribute("id")?.Value == "Structly.AI" && testingDependency.Attribute("version")?.Value.Trim('[', ']') == version, "Testing must depend only on matching core.");
         ValidateAssemblyVersion(testingPackage, "lib/net10.0/Structly.AI.Testing.dll", version);
         Require(ReadXml(testingPackage, "lib/net10.0/Structly.AI.Testing.xml").Descendants("member").Any(), "Missing testing XML.");
         Require(ReadText(testingPackage, "README.md") == File.ReadAllText(Path.Combine(root, "README.md")), "Stale testing README.");

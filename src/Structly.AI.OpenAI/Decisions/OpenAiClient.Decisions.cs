@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 public sealed partial class OpenAiClient
@@ -25,7 +27,7 @@ public sealed partial class OpenAiClient
     }
 
     async Task<StructuredResult<T>> DecisionCore<T>(DecisionTask<T> task, OpenAiDecisionRequest request,
-        StructuredRequest controls, OpenAiExecution execution)
+        StructuredRequest controls, ProviderExecution execution)
     {
         execution.CheckCancellation();
         Dictionary<string, object?> payload;

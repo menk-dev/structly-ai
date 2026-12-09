@@ -1,4 +1,4 @@
-namespace Structly.AI.Mistral;
+namespace Structly.AI;
 
 /// <summary>Ordered batch items and reported usage grouped by model.</summary>
 public sealed class BatchImportResult<T>
@@ -14,6 +14,7 @@ public sealed class BatchImportResult<T>
 
     /// <summary>Gets items in manifest order, including missing-item failures.</summary>
     public IReadOnlyList<BatchItemResult<T>> Items { get; }
+
     /// <summary>Gets summaries in order of first model occurrence.</summary>
     public IReadOnlyList<BatchUsageSummary> UsageByModel { get; }
 }

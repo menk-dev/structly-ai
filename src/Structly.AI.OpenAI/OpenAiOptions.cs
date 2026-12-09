@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 /// <summary>Bindable settings for a hosted OpenAI client. Runtime callbacks can be configured in code.</summary>
@@ -19,8 +21,8 @@ public sealed class OpenAiOptions : IStructuredUsageOptions
     public Func<StructuredUsageEvent, CancellationToken, ValueTask>? UsageObserver { get; set; }
     /// <summary>Gets the clock used for monotonic budgets and provider retry dates.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
-    /// <summary>Gets required default model selection.</summary>
-    public ModelSelection DefaultModel { get; set; } = new();
+    /// <summary>Gets or sets optional default model selection. When omitted, each task or request must supply a model.</summary>
+    public ModelSelection? DefaultModel { get; set; }
     /// <summary>Gets named response model profiles, each selecting an explicit ID.</summary>
     public Dictionary<string, ModelSelection> Profiles { get; set; } = new Dictionary<string, ModelSelection>();
     /// <summary>Gets named embedding model profiles, selecting explicit IDs without reasoning.</summary>
@@ -58,6 +60,6 @@ public sealed class OpenAiOptions : IStructuredUsageOptions
         MaxImageResponseBytes = MaxImageResponseBytes,
         TimeProvider = TimeProvider,
         UsageObserver = usageObserver ?? UsageObserver,
-        CredentialResolver = CredentialResolver ?? (String.IsNullOrWhiteSpace(ApiKey) ? UseEnvironmentApiKey ? Credentials.FromEnvironment("OPENAI_API_KEY") : null : Credentials.FromStatic(ApiKey)),
+        CredentialResolver = ProviderSettings.ResolveCredentialResolver(CredentialResolver, ApiKey, UseEnvironmentApiKey, "OPENAI_API_KEY"),
     };
 }

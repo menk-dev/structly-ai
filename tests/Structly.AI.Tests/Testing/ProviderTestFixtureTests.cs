@@ -1,15 +1,24 @@
+using Structly.AI.Mistral;
 using Structly.AI.OpenAI;
 using Structly.AI.Testing;
 using System.Text.Json;
 
 namespace Structly.AI.Tests;
 
-public sealed class OpenAiTestFixtureTests
+public sealed class ProviderTestFixtureTests
 {
+    static ProviderTestFixture<OpenAiClient> CreateOpenAi(OpenAiClientOptions? options = null,
+        Func<CapturedRequest, CancellationToken, ValueTask<HttpResponseMessage>>? responder = null)
+        => ProviderTestFixture.Create(http => new OpenAiClient(http, options ?? new()
+        {
+            DefaultModel = new() { ModelId = "test-model" },
+            CredentialResolver = Credentials.FromStatic("test-credential"),
+        }), responder);
+
     [Fact]
     public async Task TextOverloadsRetainSchemaInstructionsAndUsage()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         var task = StructuredTask.Create<Answer>("Extract the answer.");
         fixture.Enqueue(ResponseEnvelopes.CompletedText("{\"value\":\"first\"}", usage: new() { TotalTokens = 7 }));
         fixture.Enqueue(ResponseEnvelopes.CompletedText("{\"value\":\"second\"}"));
@@ -35,7 +44,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task InvalidOutputIsNotRepairedAndEnvelopeIsDetached()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         using(var document = JsonDocument.Parse(ResponseEnvelopes.CompletedText("{broken", usage: new() { TotalTokens = 9 }).GetRawText()))
             fixture.Enqueue(document.RootElement);
 
@@ -47,7 +56,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task LocalValidationAndCancellationDoNotConsumeResponses()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         fixture.Enqueue(ResponseEnvelopes.Refusal());
         var task = StructuredTask.Create<Answer>("Extract");
         Assert.False((await fixture.Client.ExecuteAsync(task, " ", TestContext.Current.CancellationToken)).IsSuccess);
@@ -62,7 +71,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task ExhaustionThrowsAndDisposalPreservesCapturedRequests()
     {
-        var fixture = new OpenAiTestFixture();
+        var fixture = CreateOpenAi();
         try
         {
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Client.ExecuteAsync(StructuredTask.Create<Answer>("Extract"), "input", TestContext.Current.CancellationToken));
@@ -82,7 +91,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task QueuedHttpStatusUsesRealErrorClassification()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         fixture.Enqueue(ResponseEnvelopes.Refusal(), System.Net.HttpStatusCode.ServiceUnavailable);
         var result = await fixture.Client.ExecuteAsync(StructuredTask.Create<Answer>("Extract"), "input", TestContext.Current.CancellationToken);
         Assert.Equal(StructuredErrorKind.ProviderUnavailable, result.Error!.Kind);
@@ -100,7 +109,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task ResponderCompletesTheActualRequestAndQueuesTakePrecedence()
     {
-        using var fixture = new OpenAiTestFixture(null, (request, token) =>
+        using var fixture = CreateOpenAi(null, (request, token) =>
         {
             Assert.False(token.IsCancellationRequested);
             return ValueTask.FromResult(ResponseEnvelopes.ToHttpResponse(ResponseEnvelopes.CompletedJson(
@@ -116,7 +125,7 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task RequestResponderUsesEachCallsVocabulary()
     {
-        using var fixture = new OpenAiTestFixture(null, (request, _) => ValueTask.FromResult(
+        using var fixture = CreateOpenAi(null, (request, _) => ValueTask.FromResult(
             ResponseEnvelopes.ToHttpResponse(ResponseEnvelopes.CompletedJson(
                 ResponseEnvelopes.CompleteFromRequest(request.ReadJson(), "{}")))));
         var task = StructuredTask.Create<VocabularyAnswer>("Extract");
@@ -134,14 +143,14 @@ public sealed class OpenAiTestFixtureTests
     [Fact]
     public async Task ConstructionOptionsAllowMissingCredentialsAndShortDeadlines()
     {
-        using var missing = new OpenAiTestFixture(new() { DefaultModel = new() { ModelId = "test" } });
+        using var missing = CreateOpenAi(new() { DefaultModel = new() { ModelId = "test" } });
         var task = StructuredTask.Create<Answer>("Extract");
         Assert.Equal(StructuredErrorKind.CredentialsMissing,
             (await missing.Client.ExecuteAsync(task, "input", TestContext.Current.CancellationToken)).Error!.Kind);
         Assert.Empty(missing.Requests);
         var clock = new ReliabilityClock();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var fixture = new OpenAiTestFixture(new()
+        using var fixture = CreateOpenAi(new()
         {
             DefaultModel = new() { ModelId = "test" },
             CredentialResolver = Credentials.FromStatic("fake"),
@@ -166,7 +175,7 @@ public sealed class OpenAiTestFixtureTests
     [InlineData(true)]
     public async Task QueuedStreamingResponsesRetainOutputSummaryAndUsage(bool includeSummary)
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         fixture.Enqueue(ResponseEnvelopes.WithReasoningSummary(
             ResponseEnvelopes.CompletedText("{\"value\":\"answer\"}", usage: new() { TotalTokens = 8 }), "Checked."));
         var result = await fixture.Client.ExecuteAsync(StructuredTask.Create<Answer>("Extract"), new()
@@ -185,7 +194,7 @@ public sealed class OpenAiTestFixtureTests
     [InlineData(true, StructuredErrorKind.IncompleteOutput)]
     public async Task QueuedStreamingFailuresUseTerminalStatus(bool incomplete, StructuredErrorKind expected)
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = CreateOpenAi();
         fixture.Enqueue(incomplete ? ResponseEnvelopes.Incomplete() : ResponseEnvelopes.Refusal());
         var result = await fixture.Client.ExecuteAsync(StructuredTask.Create<Answer>("Extract"),
             new() { Input = "input", Stream = true }, TestContext.Current.CancellationToken);
@@ -196,7 +205,7 @@ public sealed class OpenAiTestFixtureTests
     public async Task StreamedResponderPublishesDeltasAndUsesTerminalOutput()
     {
         var progress = new List<StructuredProgress>();
-        using var fixture = new OpenAiTestFixture(null, (_, _) => ValueTask.FromResult(ResponseEnvelopes.Streamed(
+        using var fixture = CreateOpenAi(null, (_, _) => ValueTask.FromResult(ResponseEnvelopes.Streamed(
             ResponseEnvelopes.CompletedText("{\"value\":\"final\"}"),
             ResponseEnvelopes.ReasoningSummaryDelta("checking", 1, 2),
             ResponseEnvelopes.OutputTextDelta("partial", 3))));
@@ -219,6 +228,30 @@ public sealed class OpenAiTestFixtureTests
         var output = Assert.Single(progress, item => item.Kind == StructuredProgressKind.OutputTextDelta);
         Assert.Equal("partial", output.TextDelta);
         Assert.Equal(3, output.OutputIndex);
+    }
+
+    [Fact]
+    public async Task FactoryOverloadSupportsMistralAndChatCompletionsSchemaCompletion()
+    {
+        using var fixture = ProviderTestFixture.Create(new MistralClientFactory(), new()
+        {
+            DefaultModel = new() { ModelId = "mistral-test" },
+            ApiKey = "test-key",
+        }, (request, _) =>
+        {
+            var output = ResponseEnvelopes.CompleteFromRequest(request.ReadJson(), "{\"value\":\"from-mistral\"}");
+            var envelope = JsonSerializer.SerializeToElement(new
+            {
+                id = "chat-1",
+                model = "mistral-test",
+                choices = new[] { new { finish_reason = "stop", message = new { content = output.GetRawText() } } },
+            });
+            return ValueTask.FromResult(ResponseEnvelopes.ToHttpResponse(envelope));
+        });
+        var result = await fixture.Client.ExecuteAsync(StructuredTask.Create<Answer>("Extract"), "input", TestContext.Current.CancellationToken);
+        Assert.Equal("from-mistral", result.EnsureSuccess().Value);
+        Assert.Single(fixture.Requests);
+        Assert.Equal("/v1/chat/completions", fixture.Requests[0].Uri.AbsolutePath);
     }
 
     sealed record VocabularyAnswer

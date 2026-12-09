@@ -1,4 +1,5 @@
 using Structly.AI.Imaging;
+using Structly.AI.Providers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -77,7 +78,7 @@ public sealed partial class MistralClient
                 }
 
                 return files.Count == 1 ? StructuredResult<string>.Success(files[0], execution.Metadata)
-                    : execution.Failure<string>(StructuredErrorKind.InvalidResponse);
+                    : Failure<string>(execution, StructuredErrorKind.InvalidResponse);
             }).ConfigureAwait(false);
             if(!generated.IsSuccess)
                 return StructuredResult<IReadOnlyList<GeneratedImage>>.Failure(generated.Error!, execution.Metadata, execution.Warnings);
@@ -86,10 +87,10 @@ public sealed partial class MistralClient
             {
                 await using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), source => source.Dispose()).ConfigureAwait(false);
                 using var buffer = new MemoryStream();
-                await CopyLimited(source, buffer, _maxImageResponseBytes, execution).ConfigureAwait(false);
+                await ProviderTransport.CopyLimitedAsync(source, buffer, _maxImageResponseBytes, execution).ConfigureAwait(false);
                 var bytes = buffer.ToArray();
-                if(!bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
-                    return execution.Failure<IReadOnlyList<GeneratedImage>>(StructuredErrorKind.InvalidResponse);
+                if(!ImageValidation.MatchesFormat(bytes, ImageFormat.Png))
+                    return Failure<IReadOnlyList<GeneratedImage>>(execution, StructuredErrorKind.InvalidResponse);
 
                 IReadOnlyList<GeneratedImage> images = Array.AsReadOnly(new[] { new GeneratedImage(Convert.ToBase64String(bytes), "image/png") });
                 return StructuredResult<IReadOnlyList<GeneratedImage>>.Success(images, execution.Metadata);
