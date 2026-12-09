@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 public sealed partial class OpenAiClient
@@ -44,7 +46,7 @@ public sealed partial class OpenAiClient
         }), cancellationToken, task.SchemaName);
     }
 
-    async Task<StructuredResult<OpenAiPrewarmResult>> PrewarmCore(OpenAiPrewarmRequest warm, OpenAiExecution execution,
+    async Task<StructuredResult<OpenAiPrewarmResult>> PrewarmCore(OpenAiPrewarmRequest warm, ProviderExecution execution,
         Func<CancellationToken, ValueTask<string?>>? taskCredential, Func<Dictionary<string, object?>>? typedPayload)
     {
         execution.CheckCancellation();

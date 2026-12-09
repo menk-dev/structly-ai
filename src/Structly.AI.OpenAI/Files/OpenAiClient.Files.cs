@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.OpenAI;
@@ -18,7 +19,7 @@ public sealed partial class OpenAiClient
             using var buffer = new MemoryStream();
             try
             {
-                await CopyLimited(source, buffer, 200L * 1024 * 1024, execution).ConfigureAwait(false);
+                await ProviderTransport.CopyLimitedAsync(source, buffer, 200L * 1024 * 1024, execution).ConfigureAwait(false);
             }
             catch(JsonException)
             {
@@ -44,11 +45,11 @@ public sealed partial class OpenAiClient
     public Task<StructuredResult<bool>> DownloadFileContentAsync(string fileId, Stream destination, BatchOperationOptions? options = null, CancellationToken cancellationToken = default)
         => BatchOperation(options, "DownloadFile", execution => Download(fileId, destination, options, execution), cancellationToken);
 
-    Task<StructuredResult<bool>> Download(string fileId, Stream destination, BatchOperationOptions? options, OpenAiExecution execution)
+    Task<StructuredResult<bool>> Download(string fileId, Stream destination, BatchOperationOptions? options, ProviderExecution execution)
         => BatchHttp(HttpMethod.Get, "files/" + RemoteId(fileId) + "/content", null, options, execution, async response =>
         {
             using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), s => s.Dispose()).ConfigureAwait(false);
-            await CopyLimited(source, destination, options?.MaxDownloadBytes ?? 256L * 1024 * 1024, execution).ConfigureAwait(false);
+            await ProviderTransport.CopyLimitedAsync(source, destination, options?.MaxDownloadBytes ?? 256L * 1024 * 1024, execution).ConfigureAwait(false);
             return true;
         });
 

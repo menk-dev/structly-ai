@@ -17,7 +17,8 @@ public sealed partial class OpenAiClient
         var configuration = backend.Resolve(new()
         {
             Instructions = options?.Instructions ?? output.Task.Instructions!,
-            ModelSelection = options?.ModelSelection ?? output.Task.ModelSelection ?? _options.DefaultModel,
+            ModelSelection = options?.ModelSelection ?? output.Task.ModelSelection ?? _options.DefaultModel
+                ?? throw new ArgumentException("Conversation instructions and model selection are required."),
             IncludeReasoningSummary = options?.IncludeReasoningSummary ?? false,
         });
         return new(output, configuration, backend);

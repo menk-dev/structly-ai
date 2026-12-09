@@ -36,7 +36,9 @@ var client = new OpenAiClient(http, new OpenAiClientOptions
 
 In this example, `configuredModel` comes from your application's settings. Select exactly
 one `ModelId` or `ProfileName`. A request's selection overrides the task's selection;
-the task's selection overrides the client default.
+the task's selection overrides the client default. `DefaultModel` is optional on client
+options; omit it in BYOK setups where every task or request supplies its own `ModelSelection`
+and `CredentialResolver`.
 
 Profiles may set `ReasoningEffort.Low`, `Medium` or `High`. The library does not keep a
 model list, rank models or choose a fallback. Structured output, free text and prewarming

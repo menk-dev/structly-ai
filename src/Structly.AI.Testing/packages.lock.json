@@ -16,12 +16,6 @@
       },
       "structly.ai": {
         "type": "Project"
-      },
-      "structly.ai.openai": {
-        "type": "Project",
-        "dependencies": {
-          "Structly.AI": "[0.12.0, )"
-        }
       }
     }
   }

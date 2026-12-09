@@ -6,10 +6,16 @@ namespace Structly.AI.Tests;
 
 public sealed class TaskExecutionDefaultsTests
 {
+    static ProviderTestFixture<OpenAiClient> OpenAiFixture() => new(http => new OpenAiClient(http, new()
+    {
+        DefaultModel = new() { ModelId = "test-model" },
+        CredentialResolver = Credentials.FromStatic("test-credential"),
+    }));
+
     [Fact]
     public async Task Direct_bound_and_conversation_calls_inherit_caps_without_mutating_requests()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = OpenAiFixture();
         var task = StructuredTask.Create<Answer>(new()
         {
             Instructions = "Extract",
@@ -97,7 +103,7 @@ public sealed class TaskExecutionDefaultsTests
     [Fact]
     public async Task Invalid_request_overrides_do_not_fall_back_to_defaults()
     {
-        using var fixture = new OpenAiTestFixture();
+        using var fixture = OpenAiFixture();
         var task = StructuredTask.Create<Answer>(new()
         {
             Instructions = "Extract",

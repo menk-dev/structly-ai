@@ -38,7 +38,9 @@ Add this section to `appsettings.json` and replace the model IDs with models you
 }
 ```
 
-Only `DefaultModel` is required. It can instead be `{ "ModelId": "your-response-model" }`.
+`DefaultModel` is optional. When omitted, each task or request must supply a `ModelSelection`
+(useful in BYOK applications where callers choose both the model and credential per request).
+When configured, `DefaultModel` can select either a `ModelId` or a `ProfileName` from `Profiles`.
 `CacheCompatibility` accepts a dictionary of model IDs to enum names; see
 [advanced configuration](advanced.md). `InactivityTimeout` applies only to streaming.
 
@@ -90,9 +92,19 @@ public sealed record Ticket(string Summary);
 registers one singleton `StructlyAi` service. Register it once per service collection.
 Names must be nonblank, unique across output types, and case-sensitive. Multiple names
 can return the same output type. The builder cannot be modified after its callback returns,
-and definitions remain fixed for the service lifetime. Select exactly one provider inside
-the registration callback with `ConfigureOpenAiProvider`. Missing or duplicate provider
-selection throws. Provider option callbacks run after configuration binding.
+and definitions remain fixed for the service lifetime. Select one or more distinct providers
+inside the registration callback (for example `ConfigureOpenAiProvider` and
+`ConfigureMistralProvider`). Missing or duplicate provider selection throws. Provider option
+callbacks run after configuration binding.
+
+When one provider is registered, it becomes the default provider. When multiple providers
+are registered, call `UseDefaultProvider("OpenAI")` to select a default for unqualified
+calls, or pass the provider name explicitly to `StructlyAi.ExecuteAsync(provider, ...)` /
+`ExecuteTaskAsync(provider, ...)` (case-insensitive). Use `ConfigureHttpClient(provider, ...)`,
+`ConfigureHttpClients(...)`, and `AddUsageObserver<TObserver>()` on `StructlyAiBuilder` to
+configure HTTP handlers and usage observation across multiple providers. Each registered
+provider is also available in DI as its concrete client type and as a keyed
+`IStructuredClient` using its section name.
 
 Use an options object to configure a task, or register an existing task or bound output.
 For example, replace the earlier `AddStructlyAi` registration with:

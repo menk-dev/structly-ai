@@ -33,4 +33,8 @@ public record StructuredRequest
     public string? CorrelationId { get; init; }
     /// <summary>Gets optional nonblank instructions replacing task instructions for this call. Typed execution and prewarming require nonblank instructions on the task or request.</summary>
     public string? Instructions { get; init; }
+    /// <summary>Gets whether to retain the sensitive raw response envelope when supported by the provider.</summary>
+    public bool CaptureRawResponse { get; init; }
+    /// <summary>Gets whether to retain sensitive output text in result metadata.</summary>
+    public bool CaptureOutputText { get; init; }
 }

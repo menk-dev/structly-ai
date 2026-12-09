@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 public sealed partial class OpenAiClient
@@ -10,7 +12,7 @@ public sealed partial class OpenAiClient
             throw new ArgumentException("Invalid response controls.");
 
         if(prewarm && (request.Stream || request.Progress is not null || request.IncludeReasoningSummary || request.MaxOutputTokens is not null ||
-            ResponseOptions(request).PreviousResponseId is not null || request.OutputSpecification is not null || ResponseOptions(request).CaptureOutputText || ResponseOptions(request).Store == true))
+            ResponseOptions(request).PreviousResponseId is not null || request.OutputSpecification is not null || request.CaptureOutputText || ResponseOptions(request).CaptureOutputText || ResponseOptions(request).Store == true))
             throw new ArgumentException("Prewarm does not generate output or continue/store a conversation.");
 
         if(ResponseOptions(request).PreviousResponseId is { } previous && String.IsNullOrWhiteSpace(previous) ||
@@ -90,7 +92,7 @@ public sealed partial class OpenAiClient
                 Dictionary<string, object?> block;
                 if(part is TextPart text && !String.IsNullOrWhiteSpace(text.Text))
                     block = new() { ["type"] = message.Role == MessageRole.Assistant ? "output_text" : "input_text", ["text"] = text.Text };
-                else if(part is ImagePart image && message.Role == MessageRole.User && Enum.IsDefined(image.Detail) && ValidImageUrl(image.Url))
+                else if(part is ImagePart image && message.Role == MessageRole.User && Enum.IsDefined(image.Detail) && ImageValidation.IsValidImageUrl(image.Url))
                     block = new() { ["type"] = "input_image", ["image_url"] = image.Url, ["detail"] = image.Detail.ToString().ToLowerInvariant() };
                 else
                     throw new ArgumentException("Invalid content: use nonblank text or user HTTPS/base64 images.");
@@ -126,30 +128,4 @@ public sealed partial class OpenAiClient
 
         return (messages, breakpoints);
     }
-
-    static bool ValidImageUrl(string? url)
-    {
-        if(url is null)
-            return false;
-
-        if(url.StartsWith("data:", StringComparison.Ordinal))
-        {
-            var comma = url.IndexOf(',');
-            if(comma < 0 || url[..comma] is not ("data:image/png;base64" or "data:image/jpeg;base64" or "data:image/webp;base64" or "data:image/gif;base64"))
-                return false;
-
-            try
-            {
-                return Convert.FromBase64String(url[(comma + 1)..]).Length > 0;
-            }
-            catch(FormatException)
-            {
-                return false;
-            }
-        }
-
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.Length > 0 &&
-            uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
-    }
-
 }

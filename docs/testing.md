@@ -1,12 +1,19 @@
 # Offline testing
 
-Install `Structly.AI.Testing --version 0.12.0` alongside the matching core package.
-It targets .NET 10 and has no test-framework dependency.
+Install `Structly.AI.Testing --version 0.12.0` alongside the matching core package and
+the provider package under test. It depends only on `Structly.AI`, targets .NET 10, and
+has no test-framework dependency.
 
-Use `OpenAiTestFixture` to run the real client with queued offline responses:
+Use `ProviderTestFixture<TClient>` (or `ProviderTestFixture.Create`) to run any real
+provider client (`OpenAiClient`, `MistralClient`, or custom `IStructuredClient`
+implementations) with queued offline responses:
 
 ```csharp
-using var fixture = new OpenAiTestFixture();
+using var fixture = ProviderTestFixture.Create(http => new OpenAiClient(http, new()
+{
+    DefaultModel = new() { ModelId = "test-model" },
+    CredentialResolver = Credentials.FromStatic("test-credential"),
+}));
 var task = StructuredTask.Create<Answer>("Extract the answer.");
 fixture.Enqueue(ResponseEnvelopes.CompletedText("{\"value\":\"hello\"}"));
 var result = await fixture.Client.ExecuteAsync(task, "input", cancellationToken);
@@ -14,8 +21,9 @@ var answer = result.EnsureSuccess();
 var requestJson = fixture.Requests[0].ReadJson();
 ```
 
-The fixture configures a test model and static fake credentials. Its handler never connects
-to a provider. `Enqueue` copies the envelope and accepts an optional HTTP status; responses
+You can also construct a fixture from any `IStructuredClientFactory<TClient, TOptions>`
+(such as `OpenAiClientFactory` or `MistralClientFactory`) via
+`ProviderTestFixture.Create(factory, options)`. Its handler never connects to a provider. `Enqueue` copies the envelope and accepts an optional HTTP status; responses
 are consumed in request arrival order. Local validation and pre-cancelled calls do not
 consume responses. Invalid output is processed by the real client without fixture filling.
 An unexpected request throws `InvalidOperationException` when the queue is empty.
@@ -55,10 +63,17 @@ See the runnable [consumer](../examples/Structly.AI.Consumer/Program.cs).
 ## Responding from the request schema
 
 When payload types are private or vocabularies change per request, complete output from
-`text.format.schema` in the actual Responses request:
+the transmitted schema in the actual provider request (`text.format.schema` for OpenAI
+Responses, `response_format.json_schema.schema` for Chat Completions / Mistral, or
+`generationConfig.responseJsonSchema` for Gemini), or pass a detached schema directly to
+`ResponseEnvelopes.CompleteFromSchema`:
 
 ```csharp
-using var fixture = new OpenAiTestFixture(null, (request, token) =>
+using var fixture = ProviderTestFixture.Create(http => new OpenAiClient(http, new()
+{
+    DefaultModel = new() { ModelId = "test-model" },
+    CredentialResolver = Credentials.FromStatic("test-credential"),
+}), (request, token) =>
 {
     var output = ResponseEnvelopes.CompleteFromRequest(request.ReadJson(), "{}");
     return ValueTask.FromResult(ResponseEnvelopes.ToHttpResponse(
@@ -84,12 +99,10 @@ response for each call. It runs outside the capture lock and can execute concurr
 responses take precedence; the responder handles requests when the queue is empty. Without a
 responder, exhaustion still throws. The fixture captures requests before invoking the responder.
 
-Pass `OpenAiClientOptions` as the first constructor argument to configure credentials, model,
-total and inactivity timeouts, or a controlled `TimeProvider`. Supplied options replace the
-fixture defaults; they must include a default model and fake credentials unless the test is
-checking missing credentials. Options are snapshotted at construction. The fixture transport
-never connects to the provider, and its HTTP timeout remains infinite so Structly's execution
-budgets control cancellation.
+Configure credentials, models, total and inactivity timeouts, or a controlled
+`TimeProvider` in the provider options passed to `ProviderTestFixture.Create`. Options
+are snapshotted at construction. The fixture transport never connects to the provider,
+and its HTTP timeout remains infinite so Structly's execution budgets control cancellation.
 
 ## Streaming responses
 

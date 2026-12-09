@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 public sealed partial class OpenAiClient
@@ -9,7 +11,7 @@ public sealed partial class OpenAiClient
         return RunOperation(request.Request, "Text", execution => TextCore(request, execution), cancellationToken);
     }
 
-    async Task<StructuredResult<string>> TextCore(TextRequest textRequest, OpenAiExecution execution)
+    async Task<StructuredResult<string>> TextCore(TextRequest textRequest, ProviderExecution execution)
     {
         execution.CheckCancellation();
         var request = textRequest.Request;

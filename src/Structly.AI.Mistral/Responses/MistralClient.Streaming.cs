@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text;
 using System.Text.Json;
 
@@ -6,13 +7,14 @@ namespace Structly.AI.Mistral;
 public sealed partial class MistralClient
 {
     async Task<StructuredResult<T>> ReadChatStream<T>(HttpResponseMessage response, StructuredRequest request,
-        BoundOutput<T>? output, MistralExecution execution)
+        BoundOutput<T>? output, ProviderExecution execution)
     {
         var text = new StringBuilder();
         string? finish = null;
         var terminal = false;
         await Progress(StructuredProgressKind.Started).ConfigureAwait(false);
-        var done = await ReadSse(response, request, execution, async frame =>
+        await using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), stream => stream.Dispose()).ConfigureAwait(false);
+        var done = await SseStreamReader.ReadAsync(source, execution, request.InactivityTimeout ?? _inactivityTimeout, _maxResponseBytes, async (_, frame) =>
         {
             if(frame == "[DONE]")
                 return true;
@@ -41,9 +43,7 @@ public sealed partial class MistralClient
             if(fragment is { Length: > 0 })
             {
                 text.Append(fragment);
-                execution.StopInactivity();
                 await Progress(StructuredProgressKind.OutputTextDelta, fragment).ConfigureAwait(false);
-                execution.ResetInactivity(request.InactivityTimeout ?? _inactivityTimeout);
             }
 
             finish = StringValue(choice, "finish_reason");
@@ -52,7 +52,7 @@ public sealed partial class MistralClient
         }).ConfigureAwait(false);
 
         if(!done || !terminal)
-            return execution.Failure<T>(StructuredErrorKind.InvalidResponse);
+            return Failure<T>(execution, StructuredErrorKind.InvalidResponse);
 
         var result = FinishChat(text.ToString(), finish, request, output, execution);
         await Progress(StructuredProgressKind.Completed).ConfigureAwait(false);

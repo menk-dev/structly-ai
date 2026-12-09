@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -15,7 +16,7 @@ public sealed partial class OpenAiClient
     };
 
     Task<StructuredResult<T>> BatchOperation<T>(BatchOperationOptions? options, string name,
-        Func<OpenAiExecution, Task<StructuredResult<T>>> action, CancellationToken token)
+        Func<ProviderExecution, Task<StructuredResult<T>>> action, CancellationToken token)
         => RunOperation(BatchControls(options), name, async execution =>
         {
             execution.CheckCancellation();
@@ -41,29 +42,13 @@ public sealed partial class OpenAiClient
         }, token);
 
     async Task<StructuredResult<T>> BatchHttp<T>(HttpMethod method, string endpoint, HttpContent? content,
-        BatchOperationOptions? options, OpenAiExecution execution, Func<HttpResponseMessage, Task<T>> read)
+        BatchOperationOptions? options, ProviderExecution execution, Func<HttpResponseMessage, Task<T>> read)
     {
         using var message = new HttpRequestMessage(method, new Uri(_options.BaseAddress, endpoint)) { Content = content };
-        string? credential;
-        try
-        {
-            var resolver = options?.CredentialResolver ?? _options.CredentialResolver;
-            credential = resolver is null ? null : await execution.Await(resolver(execution.Token).AsTask()).ConfigureAwait(false);
-        }
-        catch(OperationCanceledException) when(execution.Token.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch(Exception e) when(e is not OutOfMemoryException and not StackOverflowException)
-        {
-            return LocalFailure<T>(execution, StructuredErrorKind.Authentication);
-        }
-
-        if(String.IsNullOrWhiteSpace(credential))
-            return LocalFailure<T>(execution, StructuredErrorKind.CredentialsMissing);
-
-        if(credential.Any(c => c < 33 || c > 126))
-            return LocalFailure<T>(execution, StructuredErrorKind.Authentication);
+        var (credential, credentialFailure) = await ProviderTransport.ResolveCredentialAsync(
+            execution, options?.CredentialResolver ?? _options.CredentialResolver).ConfigureAwait(false);
+        if(credentialFailure is { } failureKind)
+            return LocalFailure<T>(execution, failureKind);
 
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         if(options?.IdempotencyKey is { } key && method == HttpMethod.Post)
@@ -76,7 +61,7 @@ public sealed partial class OpenAiClient
             execution.Metadata = execution.Metadata with { ProviderRequestId = response.Headers.TryGetValues("x-request-id", out var ids) ? ids.FirstOrDefault() : null };
             if(!response.IsSuccessStatusCode)
             {
-                var kind = ClassifyStatus((int)response.StatusCode);
+                var kind = ProviderTransport.ClassifyHttpStatus(response.StatusCode);
                 string? providerCode = null;
                 try
                 {
@@ -84,14 +69,14 @@ public sealed partial class OpenAiClient
                 }
                 catch(Exception e) when(e is JsonException or ArgumentException or InvalidOperationException) { }
 
-                var delay = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date is { } date ? date - _options.TimeProvider.GetUtcNow() : (TimeSpan?)null);
+                var delay = ProviderTransport.GetRetryAfter(response, _options.TimeProvider);
                 return StructuredResult<T>.Failure(new()
                 {
                     Kind = kind,
                     Message = $"Batch operation failed: {kind}.",
                     HttpStatusCode = response.StatusCode,
                     IsTransient = kind == StructuredErrorKind.ProviderUnavailable || kind == StructuredErrorKind.RateLimited && providerCode != "insufficient_quota",
-                    RetryAfter = delay < TimeSpan.Zero ? TimeSpan.Zero : delay,
+                    RetryAfter = delay,
                 }, execution.Metadata);
             }
 
@@ -117,36 +102,10 @@ public sealed partial class OpenAiClient
         }
     }
 
-    static StructuredErrorKind ClassifyStatus(int status) => status switch
+    async Task<JsonElement> ReadBatchEnvelope(HttpResponseMessage response, ProviderExecution execution)
     {
-        401 => StructuredErrorKind.Authentication,
-        403 => StructuredErrorKind.PermissionDenied,
-        429 => StructuredErrorKind.RateLimited,
-        408 or >= 500 and <= 599 => StructuredErrorKind.ProviderUnavailable,
-        _ => StructuredErrorKind.ProviderRejected,
-    };
-
-    async Task<JsonElement> ReadBatchEnvelope(HttpResponseMessage response, OpenAiExecution execution)
-    {
-        using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), s => s.Dispose()).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        await CopyLimited(source, buffer, _options.MaxResponseBytes, execution).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<JsonElement>(buffer.ToArray());
-    }
-
-    static async Task CopyLimited(Stream source, Stream destination, long limit, OpenAiExecution execution)
-    {
-        var buffer = new byte[8192];
-        long total = 0;
-        int count;
-        while((count = await execution.Await(source.ReadAsync(buffer, execution.Token).AsTask()).ConfigureAwait(false)) != 0)
-        {
-            total += count;
-            if(total > limit)
-                throw new JsonException("Download limit exceeded.");
-
-            await execution.Await(destination.WriteAsync(buffer.AsMemory(0, count), execution.Token).AsTask()).ConfigureAwait(false);
-        }
+        using var document = await ProviderTransport.ReadJsonDocumentAsync(response, _options.MaxResponseBytes, execution).ConfigureAwait(false);
+        return document.RootElement.Clone();
     }
 
     static string RemoteId(string id)
@@ -156,6 +115,6 @@ public sealed partial class OpenAiClient
 
         return Uri.EscapeDataString(id);
     }
-    static HttpContent JsonContent(object body) => new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 
+    static HttpContent JsonContent(object body) => new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
 }

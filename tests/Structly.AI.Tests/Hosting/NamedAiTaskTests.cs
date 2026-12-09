@@ -123,7 +123,7 @@ public sealed class NamedAiTaskTests
         var services = new ServiceCollection();
         services.AddStructlyAi(ai =>
         {
-            ai.ConfigureOpenAiProvider();
+            ai.ConfigureOpenAiProvider(options => options.TotalTimeout = TimeSpan.Zero);
             ai.AddTask<Answer>("extract", "Extract").AddTask<OtherAnswer>("other", "Other");
         });
         using var provider = services.BuildServiceProvider();

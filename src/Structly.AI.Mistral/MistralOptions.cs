@@ -11,8 +11,8 @@ public sealed class MistralOptions : IStructuredUsageOptions
     public bool UseEnvironmentApiKey { get; set; }
     /// <summary>Gets or sets credentials overriding configured and environment keys.</summary>
     public Func<CancellationToken, ValueTask<string?>>? CredentialResolver { get; set; }
-    /// <summary>Gets or sets the default model selection.</summary>
-    public ModelSelection DefaultModel { get; set; } = new();
+    /// <summary>Gets or sets optional default model selection. When omitted, each task or request must supply a model.</summary>
+    public ModelSelection? DefaultModel { get; set; }
     /// <summary>Gets or sets named model profiles.</summary>
     public Dictionary<string, ModelSelection> Profiles { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Gets or sets embedding profiles with explicit model IDs and no reasoning effort.</summary>

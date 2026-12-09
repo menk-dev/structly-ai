@@ -1,4 +1,5 @@
 using Structly.AI.Embeddings;
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.OpenAI;
@@ -22,7 +23,7 @@ public sealed partial class OpenAiClient
     }
 
     async Task<StructuredResult<IReadOnlyList<IReadOnlyList<float>>>> EmbeddingCore(EmbeddingRequest request,
-        StructuredRequest controls, OpenAiExecution execution)
+        StructuredRequest controls, ProviderExecution execution)
     {
         execution.CheckCancellation();
         string[] inputs;
@@ -53,7 +54,7 @@ public sealed partial class OpenAiClient
     }
 
     static StructuredResult<IReadOnlyList<IReadOnlyList<float>>> ReadEmbeddings(JsonElement root, int count, int? dimensions,
-        OpenAiExecution execution)
+        ProviderExecution execution)
     {
         StructuredResult<IReadOnlyList<IReadOnlyList<float>>> Invalid() => LocalFailure<IReadOnlyList<IReadOnlyList<float>>>(execution, StructuredErrorKind.InvalidResponse);
         var data = Property(root, "data");

@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.Mistral;
@@ -52,13 +51,12 @@ public sealed partial class MistralClient
             body.Remove("model");
             CheckPreparedItem(manifest, ids, item.CustomId, model.ModelId!);
             WriteBatchLine(lines, new { custom_id = item.CustomId, body });
-            manifest.Add(new() { CustomId = item.CustomId, Position = manifest.Count, ExecutionId = Guid.NewGuid(), CorrelationId = request.CorrelationId, RequestedModel = model.ModelId!, Vocabularies = vocabularies, SchemaFingerprint = Fingerprint(schema), CaptureRawResponse = request is MistralRequest { CaptureRawResponse: true }, CaptureOutputText = request is MistralRequest { CaptureOutputText: true } });
+            manifest.Add(new() { CustomId = item.CustomId, Position = manifest.Count, ExecutionId = Guid.NewGuid(), CorrelationId = request.CorrelationId, RequestedModel = model.ModelId!, Vocabularies = vocabularies, SchemaFingerprint = BatchUsageSummarizer.FingerprintSchema(schema), CaptureRawResponse = request.CaptureRawResponse, CaptureOutputText = request.CaptureOutputText });
         }
 
         return Prepare(lines, manifest, "/v1/chat/completions");
     }
 
-    static string Fingerprint(JsonElement schema) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(schema.GetRawText())));
     static void CheckPreparedItem(List<BatchManifestItem> items, HashSet<string> ids, string id, string model)
     {
         if(items.Count >= 1000000 || String.IsNullOrWhiteSpace(id) || id.Length > 64 || !ids.Add(id))

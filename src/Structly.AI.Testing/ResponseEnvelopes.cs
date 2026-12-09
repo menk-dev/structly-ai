@@ -8,7 +8,11 @@ namespace Structly.AI.Testing;
 /// <summary>Detached provider envelopes for offline tests. Supplied output is never corrected implicitly.</summary>
 public static class ResponseEnvelopes
 {
-    /// <summary>Explicitly completes output from the schema in an OpenAI Responses request. Supports Structly-emitted schemas, not arbitrary JSON Schema or CLR-only constraints.</summary>
+    /// <summary>Explicitly completes output from a Structly-emitted JSON schema, preserving supplied values and validating transmitted constraints.</summary>
+    public static JsonElement CompleteFromSchema(JsonElement schema, string partialJson)
+        => RequestSchemaCompletion.Complete(schema, partialJson);
+
+    /// <summary>Explicitly completes output from the schema in a provider request (Responses, Chat Completions or Gemini generateContent). Supports Structly-emitted schemas, not arbitrary JSON Schema or CLR-only constraints.</summary>
     public static JsonElement CompleteFromRequest(string requestJson, string partialJson)
     {
         using var request = JsonDocument.Parse(requestJson);
@@ -18,13 +22,39 @@ public static class ResponseEnvelopes
     /// <summary>Explicitly completes output from a detached request, preserving supplied values and validating transmitted constraints.</summary>
     public static JsonElement CompleteFromRequest(JsonElement requestJson, string partialJson)
     {
-        if(requestJson.ValueKind != JsonValueKind.Object || !requestJson.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.Object ||
-            !text.TryGetProperty("format", out var format) || format.ValueKind != JsonValueKind.Object ||
-            !format.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "json_schema" ||
-            !format.TryGetProperty("schema", out var schema))
-            throw new ArgumentException("Expected an OpenAI Responses request with text.format.schema.", nameof(requestJson));
+        if(!TryExtractRequestSchema(requestJson, out var schema))
+            throw new ArgumentException("Expected a provider request containing a structured JSON schema.", nameof(requestJson));
 
         return RequestSchemaCompletion.Complete(schema, partialJson);
+    }
+
+    static bool TryExtractRequestSchema(JsonElement requestJson, out JsonElement schema)
+    {
+        schema = default;
+        if(requestJson.ValueKind != JsonValueKind.Object)
+            return false;
+
+        // OpenAI Responses API: text.format.schema
+        if(requestJson.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.Object &&
+            text.TryGetProperty("format", out var format) && format.ValueKind == JsonValueKind.Object &&
+            format.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "json_schema" &&
+            format.TryGetProperty("schema", out schema))
+            return true;
+
+        // Chat Completions / Mistral: response_format.json_schema.schema
+        if(requestJson.TryGetProperty("response_format", out var responseFormat) && responseFormat.ValueKind == JsonValueKind.Object &&
+            responseFormat.TryGetProperty("type", out var formatType) && formatType.ValueKind == JsonValueKind.String && formatType.GetString() == "json_schema" &&
+            responseFormat.TryGetProperty("json_schema", out var jsonSchema) && jsonSchema.ValueKind == JsonValueKind.Object &&
+            jsonSchema.TryGetProperty("schema", out schema))
+            return true;
+
+        // Gemini generateContent: generationConfig.responseJsonSchema
+        if(requestJson.TryGetProperty("generationConfig", out var generationConfig) && generationConfig.ValueKind == JsonValueKind.Object &&
+            generationConfig.TryGetProperty("responseJsonSchema", out schema) && schema.ValueKind == JsonValueKind.Object)
+            return true;
+
+        schema = default;
+        return false;
     }
 
     /// <summary>Builds a completed response preserving text exactly, including invalid JSON.</summary>

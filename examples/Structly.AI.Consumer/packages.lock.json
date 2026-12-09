@@ -26,7 +26,7 @@
       "structly.ai.testing": {
         "type": "Project",
         "dependencies": {
-          "Structly.AI.OpenAI": "[0.12.0, )"
+          "Structly.AI": "[0.12.0, )"
         }
       }
     }

@@ -17,8 +17,10 @@ code by responsibility without adding assembly dependencies or changing public n
 | `Authentication/` | Explicit credential factories |
 | `Results/` | Results, errors, warnings, diagnostics and retained metadata |
 | `Execution/` | Public progress, usage and cancellation contracts |
-| `Embeddings/` | Embedding request contracts |
-| `Images/` | Image generation requests, results and option types |
+| `Embeddings/` | Embedding request and client contracts |
+| `Images/` | Image generation requests, results, option types and client contracts |
+| `Batches/` | Provider-neutral batch manifests, items, options and import results |
+| `Providers/` | Shared execution budgets, settings validation, HTTP transport, SSE framing, image validation and batch usage aggregation |
 | `OpenAI/` | Provider client construction and client-wide configuration |
 | `OpenAI/Execution/` | Shared transport, execution budgets, request validation and envelope accounting |
 | `OpenAI/Responses/` | Typed/text responses, request payloads, response processing and streaming |
@@ -47,8 +49,8 @@ and `Structly.AI.Imaging`. Source moves do not require consumer import changes.
 
 `Structly.AI.Hosting` keeps its small set of registration, options and validation files at
 the project root. `Structly.AI.Analyzers/Schema/` contains symbol-based contract validation;
-the diagnostic analyzer handles registration and reporting. `Structly.AI.Testing` keeps
-its small envelope-builder API together.
+the diagnostic analyzer handles registration and reporting. `Structly.AI.Testing` depends only on `Structly.AI` and keeps its provider-agnostic
+offline fixture (`ProviderTestFixture<TClient>`) and envelope-builder API together.
 
 Example `Program.cs` files contain startup and example calls. Output models live in
 `Models/`, and offline HTTP handlers live in `Support/`. Package validation copies example

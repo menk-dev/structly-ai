@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.OpenAI;
@@ -76,13 +75,12 @@ public sealed partial class OpenAiClient
             body["text"] = new { format };
             CheckPreparedItem(manifest, ids, item.CustomId, model.ModelId!);
             WriteBatchLine(lines, new { custom_id = item.CustomId, method = "POST", url = "/v1/responses", body });
-            manifest.Add(new() { CustomId = item.CustomId, Position = manifest.Count, ExecutionId = Guid.NewGuid(), CorrelationId = request.CorrelationId, RequestedModel = model.ModelId!, Vocabularies = vocabularies, SchemaFingerprint = Fingerprint(schema), CaptureRawResponse = ResponseOptions(request).CaptureRawResponse, CaptureOutputText = ResponseOptions(request).CaptureOutputText });
+            manifest.Add(new() { CustomId = item.CustomId, Position = manifest.Count, ExecutionId = Guid.NewGuid(), CorrelationId = request.CorrelationId, RequestedModel = model.ModelId!, Vocabularies = vocabularies, SchemaFingerprint = BatchUsageSummarizer.FingerprintSchema(schema), CaptureRawResponse = request.CaptureRawResponse || ResponseOptions(request).CaptureRawResponse, CaptureOutputText = request.CaptureOutputText || ResponseOptions(request).CaptureOutputText });
         }
 
         return Prepare(lines, manifest, "/v1/responses");
     }
 
-    static string Fingerprint(JsonElement schema) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(schema.GetRawText())));
     static void CheckPreparedItem(List<BatchManifestItem> items, HashSet<string> ids, string id, string model)
     {
         if(items.Count >= 50000 || String.IsNullOrWhiteSpace(id) || id.Length > 64 || !ids.Add(id))
