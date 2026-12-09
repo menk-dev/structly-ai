@@ -21,6 +21,11 @@ current base. Major updates and all `Microsoft.CodeAnalysis`
 updates require maintainer review because analyzer compatibility depends on consumers'
 compiler versions. Merged branches are deleted automatically.
 
+Dependabot proposes only patch updates for `Microsoft.CodeAnalysis*` packages. The packaged
+analyzer fails to load (CS9057) in any compiler older than the `Microsoft.CodeAnalysis`
+version it references, so raising the major or minor version raises the minimum SDK for
+consumers. Update it manually when that minimum is intended to change.
+
 The auto-merge workflow reads Dependabot metadata without checking out or executing PR
 code. It does not bypass branch protection or approve major updates.
 

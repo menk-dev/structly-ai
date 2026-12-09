@@ -6,6 +6,12 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # The packaged analyzer can only load in compilers at least as new as the
+      # Microsoft.CodeAnalysis version it references. Raising that minimum is a
+      # manual decision; only patch updates keep the same compiler requirement.
+      - dependency-name: "Microsoft.CodeAnalysis*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
