@@ -39,7 +39,7 @@ public sealed class MessageTests
         {
             Messages = [new(MessageRole.System, [new TextPart("system")]), new(MessageRole.Developer, [new TextPart("developer")]),
                 new(MessageRole.User, [new TextPart("first")]), new(MessageRole.Assistant, [new TextPart("earlier")]),
-                new(MessageRole.User, [new TextPart("question"), new ImagePart { Url = "https://example.test/a.png", Detail = ImageDetail.High, CacheBreakpoint = true }, new ImagePart { Url = "data:image/png;base64,AQ==" }])],
+                new(MessageRole.User, [new TextPart("question"), new ImagePart { Url = "https://example.test/a.png", Detail = ImageDetail.High, CacheBreakpoint = true }, new ImagePart { Url = "data:image/png;base64,AQ==" }]),],
             Vocabularies = vocabulary,
             OutputSpecification = new(),
             OpenAi = new() { Cache = new() { Mode = OpenAiCacheMode.Explicit } },
@@ -100,7 +100,7 @@ public sealed class MessageTests
             {
                 Messages = [new(MessageRole.User, [new ImagePart { Detail = scenario == "detail" ? (ImageDetail)100 : ImageDetail.Auto,
                 Url = scenario switch { "http-image" => "http://example.test/a", "relative-image" => "/a", "image-auth" => "https://user:pass@example.test/a",
-                    "invalid-base64" => "data:image/png;base64,!!", "empty-base64" => "data:image/png;base64,", "unsupported-media" => "data:image/svg+xml;base64,AQ==", _ => "https://example.test/a", }, }])],
+                    "invalid-base64" => "data:image/png;base64,!!", "empty-base64" => "data:image/png;base64,", "unsupported-media" => "data:image/svg+xml;base64,AQ==", _ => "https://example.test/a", }, },]),],
             },
         };
         var error = scenario.StartsWith("text-", StringComparison.Ordinal) ? (await Client(http).GenerateTextAsync(new() { Request = request }, TestContext.Current.CancellationToken)).Error

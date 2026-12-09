@@ -41,7 +41,7 @@ public sealed class CacheTests
             {
                 Input = null,
                 Messages = [new(MessageRole.User,
-                Enumerable.Range(0, scenario == "five-explicit" ? 5 : 4).Select(_ => (ContentPart)new TextPart("stable") { CacheBreakpoint = true }).ToArray())],
+                Enumerable.Range(0, scenario == "five-explicit" ? 5 : 4).Select(_ => (ContentPart)new TextPart("stable") { CacheBreakpoint = true }).ToArray()),],
                 OpenAi = new() { Cache = new() { Mode = scenario == "five-explicit" ? OpenAiCacheMode.Explicit : OpenAiCacheMode.Implicit } },
             },
             _ => request,
