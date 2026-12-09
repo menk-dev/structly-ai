@@ -1,15 +1,54 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 
 namespace Structly.AI.Hosting;
 
-/// <summary>Registers reusable, named structured AI tasks.</summary>
+/// <summary>Registers providers, HTTP transport configuration, usage observation and reusable named structured AI tasks.</summary>
 public sealed class StructlyAiBuilder : AiProviderBuilder
 {
     readonly Dictionary<string, object> _tasks = new(StringComparer.Ordinal);
+    readonly List<(string? Provider, Action<IHttpClientBuilder> Configure)> _httpConfigurations = [];
+    Action<IServiceCollection>? _usageObserver;
     bool _frozen;
 
     internal StructlyAiBuilder() { }
+
+    /// <summary>Configures the named HTTP client for a specific registered provider.</summary>
+    public StructlyAiBuilder ConfigureHttpClient(string provider, Action<IHttpClientBuilder> configure)
+    {
+        if(_frozen)
+            throw new InvalidOperationException("Task registration has completed.");
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        ArgumentNullException.ThrowIfNull(configure);
+        _httpConfigurations.Add((provider, configure));
+        return this;
+    }
+
+    /// <summary>Configures the named HTTP client for every registered provider.</summary>
+    public StructlyAiBuilder ConfigureHttpClients(Action<IHttpClientBuilder> configure)
+    {
+        if(_frozen)
+            throw new InvalidOperationException("Task registration has completed.");
+
+        ArgumentNullException.ThrowIfNull(configure);
+        _httpConfigurations.Add((null, configure));
+        return this;
+    }
+
+    /// <summary>Registers a scoped usage observer applied across all registered providers.</summary>
+    public StructlyAiBuilder AddUsageObserver<TObserver>() where TObserver : class, IStructuredUsageObserver
+    {
+        if(_frozen)
+            throw new InvalidOperationException("Task registration has completed.");
+
+        if(_usageObserver is not null)
+            throw new InvalidOperationException("A usage observer is already registered.");
+
+        _usageObserver = services => UsageObserverServiceCollectionExtensions.RegisterUsageObserver<TObserver>(services);
+        return this;
+    }
 
     /// <summary>Creates and registers a task with the supplied instructions.</summary>
     public StructlyAiBuilder AddTask<T>(string name, string instructions)
@@ -84,4 +123,8 @@ public sealed class StructlyAiBuilder : AiProviderBuilder
         FreezeProvider();
         return _tasks.ToFrozenDictionary(StringComparer.Ordinal);
     }
+
+    internal IReadOnlyList<(string? Provider, Action<IHttpClientBuilder> Configure)> HttpConfigurations => _httpConfigurations;
+
+    internal void RegisterUsageObserver(IServiceCollection services) => _usageObserver?.Invoke(services);
 }

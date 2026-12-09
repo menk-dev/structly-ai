@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.Mistral;
@@ -13,21 +14,21 @@ public sealed partial class MistralClient
     };
 
     Task<StructuredResult<T>> BatchOperation<T>(BatchOperationOptions? options, string operation,
-        Func<MistralExecution, Task<StructuredResult<T>>> run, CancellationToken caller)
+        Func<ProviderExecution, Task<StructuredResult<T>>> run, CancellationToken caller)
         => RunOperation(BatchControls(options), operation, execution =>
         {
-            if(options?.MaxDownloadBytes is <= 0)
-                throw new ArgumentException("Invalid download limit.");
+            if(options?.MaxDownloadBytes is <= 0 || options?.IdempotencyKey is not null)
+                throw new ArgumentException("Invalid batch operation options.");
 
             return run(execution);
         }, caller);
 
     Task<StructuredResult<T>> BatchHttp<T>(HttpMethod method, string path, HttpContent? content,
-        BatchOperationOptions? options, MistralExecution execution, Func<HttpResponseMessage, Task<T>> read)
+        BatchOperationOptions? options, ProviderExecution execution, Func<HttpResponseMessage, Task<T>> read)
         => Send(execution, BatchControls(options), null, method, path, content,
             async response => StructuredResult<T>.Success(await read(response).ConfigureAwait(false), execution.Metadata));
 
-    async Task<JsonElement> ReadBatchEnvelope(HttpResponseMessage response, MistralExecution execution)
+    async Task<JsonElement> ReadBatchEnvelope(HttpResponseMessage response, ProviderExecution execution)
     {
         using var document = await ReadEnvelope(response, execution).ConfigureAwait(false);
         return document.RootElement.Clone();

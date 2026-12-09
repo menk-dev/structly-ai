@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -70,7 +71,7 @@ public sealed partial class MistralClient
 
                 execution.Metadata = execution.Metadata with { ResponseId = StringValue(entry, "id"), ResolvedModel = StringValue(entry, "model") };
                 var text = ReadContent(entry.GetProperty("content"));
-                var result = String.IsNullOrWhiteSpace(text) ? execution.Failure<T>(StructuredErrorKind.InvalidResponse) : output.ReadOutput(text, execution.Metadata);
+                var result = String.IsNullOrWhiteSpace(text) ? Failure<T>(execution, StructuredErrorKind.InvalidResponse) : output.ReadOutput(text, execution.Metadata);
                 if(request.Stream)
                     await execution.Progress(new() { Kind = StructuredProgressKind.Completed, ResponseId = execution.Metadata.ResponseId, ModelId = execution.Metadata.ResolvedModel }).ConfigureAwait(false);
 
@@ -96,14 +97,15 @@ public sealed partial class MistralClient
         });
     }
 
-    async Task<JsonElement> ReadStoredStream(HttpResponseMessage response, StructuredRequest request, MistralExecution execution)
+    async Task<JsonElement> ReadStoredStream(HttpResponseMessage response, StructuredRequest request, ProviderExecution execution)
     {
         var chunks = new MistralContentAccumulator();
         string? entryId = null;
         string? model = null;
         var started = false;
         await execution.Progress(new() { Kind = StructuredProgressKind.Started }).ConfigureAwait(false);
-        var done = await ReadSse(response, request, execution, async frame =>
+        await using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), stream => stream.Dispose()).ConfigureAwait(false);
+        var done = await SseStreamReader.ReadAsync(source, execution, request.InactivityTimeout ?? _inactivityTimeout, _maxResponseBytes, async (_, frame) =>
         {
             using var document = JsonDocument.Parse(frame);
             var root = document.RootElement;
@@ -132,11 +134,7 @@ public sealed partial class MistralClient
                     var text = ReadContent(content);
                     chunks.Add(content);
                     if(text is { Length: > 0 })
-                    {
-                        execution.StopInactivity();
                         await execution.Progress(new() { Kind = StructuredProgressKind.OutputTextDelta, TextDelta = text, OutputIndex = 0, ResponseId = id, ModelId = model }).ConfigureAwait(false);
-                        execution.ResetInactivity(request.InactivityTimeout ?? _inactivityTimeout);
-                    }
 
                     break;
                 case "conversation.response.done":

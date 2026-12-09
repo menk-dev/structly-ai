@@ -32,6 +32,31 @@ static class ConsumerValidation
             Console.WriteLine("Independent consumer passed.");
             public sealed record Answer(string Value);
             """, hosting: false);
+        await ValidateIndependentConsumer(packages, version, "Structly.AI.Testing", """
+            using Structly.AI;
+            using Structly.AI.Testing;
+            using var fixture = ProviderTestFixture.Create(http => new FakeClient(http));
+            fixture.Enqueue(ResponseEnvelopes.CompletedText("{\"value\":\"testing\"}"));
+            var task = StructuredTask.Create<Answer>("Extract");
+            var result = await fixture.Client.ExecuteAsync(task, new() { Input = "input" });
+            if(result.EnsureSuccess().Value != "testing" || fixture.Requests.Count != 1) throw new Exception();
+            var completed = ResponseEnvelopes.CompleteFromSchema(task.CreateSchema(), "{}");
+            if(!task.ReadOutput(completed.GetRawText()).IsSuccess) throw new Exception();
+            Console.WriteLine("Independent consumer passed.");
+            public sealed record Answer(string Value);
+            public sealed class FakeClient(HttpClient http) : IStructuredClient
+            {
+                public Task<StructuredResult<T>> ExecuteAsync<T>(StructuredTask<T> task, StructuredRequest request, CancellationToken cancellationToken = default)
+                    => ExecuteAsync(task.BindOutput(), request, cancellationToken);
+                public async Task<StructuredResult<T>> ExecuteAsync<T>(BoundOutput<T> output, StructuredRequest request, CancellationToken cancellationToken = default)
+                {
+                    using var response = await http.PostAsync("https://example.test/v1/responses", new StringContent("{}"), cancellationToken);
+                    using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                    var text = doc.RootElement.GetProperty("output")[0].GetProperty("content")[0].GetProperty("text").GetString()!;
+                    return output.ReadOutput(text);
+                }
+            }
+            """, hosting: false);
         await ValidateIndependentConsumer(packages, version, "Structly.AI.Hosting", """
             using Microsoft.Extensions.DependencyInjection;
             using Structly.AI;
@@ -73,7 +98,7 @@ static class ConsumerValidation
             new XDocument(new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
                 new XElement("PropertyGroup", new XElement("OutputType", "Exe"), new XElement("TargetFramework", "net10.0"),
                     new XElement("ImplicitUsings", "enable"), new XElement("Nullable", "enable"), new XElement("TreatWarningsAsErrors", "true")),
-                new XElement("ItemGroup", new XElement("PackageReference", new XAttribute("Include", "Structly.AI"), new XAttribute("Version", version)), new XElement("PackageReference", new XAttribute("Include", "Structly.AI.Testing"), new XAttribute("Version", version)))))
+                new XElement("ItemGroup", new XElement("PackageReference", new XAttribute("Include", "Structly.AI"), new XAttribute("Version", version)), new XElement("PackageReference", new XAttribute("Include", "Structly.AI.OpenAI"), new XAttribute("Version", version)), new XElement("PackageReference", new XAttribute("Include", "Structly.AI.Testing"), new XAttribute("Version", version)))))
                 .Save(Path.Combine(consumer, "Consumer.csproj"));
             var copiedSources = CopyExampleSources(Path.Combine(root, "examples/Structly.AI.Consumer"), consumer);
 

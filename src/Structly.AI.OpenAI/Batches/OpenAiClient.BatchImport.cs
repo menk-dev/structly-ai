@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Net;
 using System.Text.Json;
 
@@ -45,12 +46,12 @@ public sealed partial class OpenAiClient
             return ProcessResponse(root, request, execution, (text, metadata) => task.ReadOutput(text, item.Vocabularies?.ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Value), metadata));
         }, item =>
         {
-            if(Fingerprint(task.CreateSchema(item.Vocabularies?.ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Value))) != item.SchemaFingerprint)
+            if(BatchUsageSummarizer.FingerprintSchema(task.CreateSchema(item.Vocabularies?.ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Value))) != item.SchemaFingerprint)
                 throw new ArgumentException("Batch schema contract mismatch.");
         }, cancellationToken, task.SchemaName);
 
     Task<StructuredResult<BatchImportResult<T>>> ImportBatch<T>(string batchId, BatchManifest manifest, string endpoint, BatchOperationOptions? options,
-        Func<BatchManifestItem, JsonElement, OpenAiExecution, ValueTask<StructuredResult<T>>> process, Action<BatchManifestItem>? validate, CancellationToken caller, string? schemaName = null)
+        Func<BatchManifestItem, JsonElement, ProviderExecution, ValueTask<StructuredResult<T>>> process, Action<BatchManifestItem>? validate, CancellationToken caller, string? schemaName = null)
         => BatchOperation(options, "ImportBatch", async execution =>
         {
             try
@@ -121,7 +122,7 @@ public sealed partial class OpenAiClient
                         if(id is null || !index.TryGetValue(id, out var item) || results.ContainsKey(id))
                             throw new JsonException();
 
-                        using var itemExecution = new OpenAiExecution(BatchControls(options), _options, caller);
+                        using var itemExecution = new ProviderExecution("openai", BatchControls(options), _options.TimeProvider, _options.TotalTimeout, caller);
                         var envelope = Property(root, "response");
                         var body = Property(envelope, "body");
                         itemExecution.Metadata = new()
@@ -147,7 +148,10 @@ public sealed partial class OpenAiClient
                         else if(status.ValueKind != JsonValueKind.Number || !status.TryGetInt32(out var code) || code is < 100 or > 599)
                             throw new JsonException();
                         else if(code is < 200 or >= 300)
-                            result = StructuredResult<T>.Failure(new() { Kind = ClassifyStatus(code), Message = "Batch item HTTP failure.", HttpStatusCode = (HttpStatusCode)code, IsTransient = ClassifyStatus(code) == StructuredErrorKind.ProviderUnavailable || ClassifyStatus(code) == StructuredErrorKind.RateLimited && Text(Property(body, "error"), "code") != "insufficient_quota" }, itemExecution.Metadata);
+                        {
+                            var kind = ProviderTransport.ClassifyHttpStatus((HttpStatusCode)code);
+                            result = StructuredResult<T>.Failure(new() { Kind = kind, Message = "Batch item HTTP failure.", HttpStatusCode = (HttpStatusCode)code, IsTransient = kind == StructuredErrorKind.ProviderUnavailable || kind == StructuredErrorKind.RateLimited && Text(Property(body, "error"), "code") != "insufficient_quota" }, itemExecution.Metadata);
+                        }
                         else
                             result = await process(item, body, itemExecution).ConfigureAwait(false);
 
@@ -163,7 +167,7 @@ public sealed partial class OpenAiClient
 
             var ordered = manifest.Items.Select(item => results.TryGetValue(item.CustomId, out var result) ? result : StructuredResult<T>.Failure(new() { Kind = StructuredErrorKind.IncompleteOutput, Message = "Terminal batch has no result for this item.", Issues = [new("$", "BatchResultMissing", "The terminal batch omitted this item.")] }, new() { ExecutionId = item.ExecutionId, SchemaName = schemaName, Provider = "openai", RequestedModel = item.RequestedModel, CorrelationId = item.CorrelationId, BatchId = batchId, BatchCustomId = item.CustomId, IsBatch = true })).ToArray();
             var items = ordered.Select((result, position) => new BatchItemResult<T>(manifest.Items[position].CustomId, result)).ToArray();
-            var summaries = SummarizeBatchUsage(items, execution.Warnings);
+            var summaries = BatchUsageSummarizer.Summarize(items, execution.Warnings);
             return StructuredResult<BatchImportResult<T>>.Success(new(items, summaries), execution.Metadata, execution.Warnings);
         }, caller);
 

@@ -1,4 +1,5 @@
 using Structly.AI.Embeddings;
+using Structly.AI.Providers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -54,9 +55,9 @@ public sealed partial class MistralClient
     static JsonElement Property(JsonElement root, string name) => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var value) ? value : default;
 
     static StructuredResult<IReadOnlyList<IReadOnlyList<float>>> ReadEmbeddings(JsonElement root, int count, int? dimensions,
-        MistralExecution execution)
+        ProviderExecution execution)
     {
-        StructuredResult<IReadOnlyList<IReadOnlyList<float>>> Invalid() => execution.Failure<IReadOnlyList<IReadOnlyList<float>>>(StructuredErrorKind.InvalidResponse);
+        StructuredResult<IReadOnlyList<IReadOnlyList<float>>> Invalid() => Failure<IReadOnlyList<IReadOnlyList<float>>>(execution, StructuredErrorKind.InvalidResponse);
         var data = Property(root, "data");
         if(String.IsNullOrWhiteSpace(StringValue(root, "model")) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() != count)
             return Invalid();

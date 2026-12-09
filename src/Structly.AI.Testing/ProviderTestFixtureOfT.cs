@@ -1,37 +1,41 @@
-using Structly.AI.OpenAI;
 using System.Net;
 using System.Text.Json;
 
 namespace Structly.AI.Testing;
 
-/// <summary>Runs the real OpenAI client against queued offline envelopes. Dispose after all operations finish.</summary>
-public sealed class OpenAiTestFixture : IDisposable
+/// <summary>Runs a real provider client against queued offline envelopes or a custom responder. Dispose after all operations finish.</summary>
+public sealed class ProviderTestFixture<TClient> : IDisposable where TClient : class, IStructuredClient
 {
     readonly FixtureHandler _handler;
     readonly HttpClient _http;
     bool _disposed;
 
-    /// <summary>Creates an offline client with a test model and static fake credentials.</summary>
-    public OpenAiTestFixture() : this(null, null) { }
-
-    /// <summary>Creates an offline client with construction-time options and an optional asynchronous request responder.</summary>
+    /// <summary>Creates an offline fixture that constructs the client using an offline HTTP transport.</summary>
     /// <remarks>Queued responses take precedence. The responder runs outside the capture lock and owns creation of a fresh response for each request.</remarks>
-    public OpenAiTestFixture(OpenAiClientOptions? options,
-        Func<CapturedRequest, CancellationToken, ValueTask<HttpResponseMessage>>? responder = null)
+    public ProviderTestFixture(Func<HttpClient, TClient> createClient,
+        Func<CapturedRequest, CancellationToken, ValueTask<HttpResponseMessage>>? responder = null,
+        Func<CapturedRequest, JsonElement, HttpStatusCode, HttpResponseMessage>? formatQueuedResponse = null)
     {
-        _handler = new(responder);
+        ArgumentNullException.ThrowIfNull(createClient);
+        _handler = new(responder, formatQueuedResponse ?? DefaultFormatQueuedResponse);
         _http = new(_handler) { Timeout = Timeout.InfiniteTimeSpan };
-        Client = new(_http, options ?? new()
+        try
         {
-            DefaultModel = new() { ModelId = "test-model" },
-            CredentialResolver = Credentials.FromStatic("test-credential"),
-        });
+            Client = createClient(_http) ?? throw new ArgumentException("Client factory returned null.", nameof(createClient));
+        }
+        catch
+        {
+            _http.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the real client. Its transport never connects to a provider.</summary>
-    public OpenAiClient Client { get; }
+    public TClient Client { get; }
+
     /// <summary>Gets a detached snapshot of requests in arrival order, including requests with no queued response.</summary>
     public IReadOnlyList<CapturedRequest> Requests => _handler.Requests;
+
     /// <summary>Gets the number of responses not yet consumed.</summary>
     public int PendingResponseCount => _handler.PendingResponseCount;
 
@@ -52,7 +56,21 @@ public sealed class OpenAiTestFixture : IDisposable
         _http.Dispose();
     }
 
-    sealed class FixtureHandler(Func<CapturedRequest, CancellationToken, ValueTask<HttpResponseMessage>>? responder) : HttpMessageHandler
+    static HttpResponseMessage DefaultFormatQueuedResponse(CapturedRequest captured, JsonElement envelope, HttpStatusCode status)
+    {
+        var streamed = captured.Body is not null && captured.ReadJson().TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True;
+        return streamed && (int)status is >= 200 and < 300
+            && envelope.ValueKind == JsonValueKind.Object
+            && envelope.TryGetProperty("status", out var statusValue)
+            && statusValue.ValueKind == JsonValueKind.String
+            && statusValue.GetString() is "completed" or "incomplete" or "failed"
+            ? ResponseEnvelopes.Streamed(envelope)
+            : ResponseEnvelopes.ToHttpResponse(envelope, status);
+    }
+
+    sealed class FixtureHandler(
+        Func<CapturedRequest, CancellationToken, ValueTask<HttpResponseMessage>>? responder,
+        Func<CapturedRequest, JsonElement, HttpStatusCode, HttpResponseMessage> formatQueuedResponse) : HttpMessageHandler
     {
         readonly object _gate = new();
         readonly Queue<(JsonElement Envelope, HttpStatusCode Status)> _responses = new();
@@ -91,18 +109,13 @@ public sealed class OpenAiTestFixture : IDisposable
             {
                 _requests.Add(captured);
                 if(_responses.TryDequeue(out var response))
-                {
-                    var streamed = body is not null && captured.ReadJson().TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True;
-                    return streamed && (int)response.Status is >= 200 and < 300
-                        ? ResponseEnvelopes.Streamed(response.Envelope)
-                        : ResponseEnvelopes.ToHttpResponse(response.Envelope, response.Status);
-                }
+                    return formatQueuedResponse(captured, response.Envelope, response.Status);
             }
 
             if(responder is not null)
                 return await responder(captured, cancellationToken).ConfigureAwait(false);
 
-            throw new InvalidOperationException("No response is queued in OpenAiTestFixture. Call Enqueue before executing a request or configure a responder.");
+            throw new InvalidOperationException("No response is queued in ProviderTestFixture. Call Enqueue before executing a request or configure a responder.");
         }
     }
 }

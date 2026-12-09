@@ -1,4 +1,5 @@
 using Structly.AI.Imaging;
+using Structly.AI.Providers;
 using System.Text.Json;
 
 namespace Structly.AI.OpenAI;
@@ -22,7 +23,7 @@ public sealed partial class OpenAiClient
     }
 
     async Task<StructuredResult<IReadOnlyList<GeneratedImage>>> ImageCore(ImageGenerationRequest request,
-        StructuredRequest controls, OpenAiExecution execution)
+        StructuredRequest controls, ProviderExecution execution)
     {
         execution.CheckCancellation();
         Dictionary<string, object?> payload;
@@ -62,7 +63,7 @@ public sealed partial class OpenAiClient
             root => ValueTask.FromResult(ReadImages(root, request, execution))).ConfigureAwait(false);
     }
 
-    static StructuredResult<IReadOnlyList<GeneratedImage>> ReadImages(JsonElement root, ImageGenerationRequest request, OpenAiExecution execution)
+    static StructuredResult<IReadOnlyList<GeneratedImage>> ReadImages(JsonElement root, ImageGenerationRequest request, ProviderExecution execution)
     {
         StructuredResult<IReadOnlyList<GeneratedImage>> Invalid() => LocalFailure<IReadOnlyList<GeneratedImage>>(execution, StructuredErrorKind.InvalidResponse);
         var data = Property(root, "data");
@@ -89,7 +90,7 @@ public sealed partial class OpenAiClient
                 return Invalid();
             }
 
-            if(!MatchesFormat(bytes, request.Format))
+            if(!ImageValidation.MatchesFormat(bytes, request.Format))
                 return Invalid();
 
             images.Add(new(base64, "image/" + format));
@@ -97,12 +98,4 @@ public sealed partial class OpenAiClient
 
         return StructuredResult<IReadOnlyList<GeneratedImage>>.Success(images.AsReadOnly(), execution.Metadata, execution.Warnings);
     }
-
-    static bool MatchesFormat(ReadOnlySpan<byte> bytes, ImageFormat format) => format switch
-    {
-        ImageFormat.Png => bytes.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
-        ImageFormat.Jpeg => bytes.StartsWith(new byte[] { 255, 216, 255 }),
-        ImageFormat.WebP => bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8),
-        _ => false,
-    };
 }

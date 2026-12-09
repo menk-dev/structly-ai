@@ -1,3 +1,4 @@
+using Structly.AI.Providers;
 using System.Text;
 using System.Text.Json;
 
@@ -12,7 +13,7 @@ public sealed partial class MistralClient
 
         if(request.GetType() != typeof(StructuredRequest) && request is not MistralRequest || request.IncludeReasoningSummary ||
             request.MaxOutputTokens is <= 0 || request.InactivityTimeout is { } inactivity && (!request.Stream || inactivity <= TimeSpan.Zero) ||
-            request.Progress is not null && !request.Stream || request is MistralRequest { CaptureRawResponse: true, Stream: true } ||
+            request.Progress is not null && !request.Stream || request.CaptureRawResponse && request.Stream ||
             output is null && (request.Vocabularies is not null || request.OutputSpecification is not null) ||
             instructions is not null && String.IsNullOrWhiteSpace(instructions))
             throw new ArgumentException("Invalid chat settings.");
@@ -93,27 +94,8 @@ public sealed partial class MistralClient
 
     static void ValidateImage(ImagePart image)
     {
-        if(!Enum.IsDefined(image.Detail) || String.IsNullOrWhiteSpace(image.Url))
+        if(!Enum.IsDefined(image.Detail) || !ImageValidation.IsValidImageUrl(image.Url))
             throw new ArgumentException("Invalid image.");
-
-        if(image.Url.StartsWith("data:", StringComparison.Ordinal))
-        {
-            var comma = image.Url.IndexOf(',');
-            if(comma < 0 || image.Url[..comma] is not ("data:image/png;base64" or "data:image/jpeg;base64" or "data:image/webp;base64" or "data:image/gif;base64"))
-                throw new ArgumentException("Invalid image data URL.");
-
-            try
-            {
-                if(Convert.FromBase64String(image.Url[(comma + 1)..]).Length == 0)
-                    throw new ArgumentException("Empty image data.");
-            }
-            catch(FormatException exception)
-            {
-                throw new ArgumentException("Invalid image data.", exception);
-            }
-        }
-        else if(!Uri.TryCreate(image.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
-            throw new ArgumentException("Expected an HTTPS image URL.");
     }
 
     static string? ReadContent(JsonElement content)
@@ -148,23 +130,23 @@ public sealed partial class MistralClient
         return text.ToString();
     }
 
-    static StructuredResult<T> FinishChat<T>(string? text, string? finish, StructuredRequest request, BoundOutput<T>? output, MistralExecution execution)
+    static StructuredResult<T> FinishChat<T>(string? text, string? finish, StructuredRequest request, BoundOutput<T>? output, ProviderExecution execution)
     {
-        if(request is MistralRequest { CaptureOutputText: true })
+        if(request.CaptureOutputText)
             execution.Metadata = execution.Metadata with { OutputText = text };
 
-        return finish is "length" or "model_length" ? execution.Failure<T>(StructuredErrorKind.IncompleteOutput)
-            : finish == "error" ? execution.Failure<T>(StructuredErrorKind.ProviderRejected)
-            : finish != "stop" || String.IsNullOrWhiteSpace(text) ? execution.Failure<T>(StructuredErrorKind.InvalidResponse)
+        return finish is "length" or "model_length" ? Failure<T>(execution, StructuredErrorKind.IncompleteOutput)
+            : finish == "error" ? Failure<T>(execution, StructuredErrorKind.ProviderRejected)
+            : finish != "stop" || String.IsNullOrWhiteSpace(text) ? Failure<T>(execution, StructuredErrorKind.InvalidResponse)
             : output is not null ? output.ReadOutput(text, execution.Metadata)
             : StructuredResult<T>.Success((T)(object)text, execution.Metadata);
     }
 
-    static StructuredResult<T> ReadChat<T>(JsonElement root, StructuredRequest request, BoundOutput<T>? output, MistralExecution execution)
+    static StructuredResult<T> ReadChat<T>(JsonElement root, StructuredRequest request, BoundOutput<T>? output, ProviderExecution execution)
     {
         var choices = root.GetProperty("choices");
         if(choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() != 1)
-            return execution.Failure<T>(StructuredErrorKind.InvalidResponse);
+            return Failure<T>(execution, StructuredErrorKind.InvalidResponse);
 
         var choice = choices[0];
         return FinishChat(ReadContent(choice.GetProperty("message").GetProperty("content")), StringValue(choice, "finish_reason"), request, output, execution);
