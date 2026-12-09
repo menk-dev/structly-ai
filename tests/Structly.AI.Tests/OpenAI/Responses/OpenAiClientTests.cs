@@ -284,7 +284,7 @@ public sealed class OpenAiClientTests
             new() { Input = "input", ModelSelection = new() { ProfileName = "unknown" } },
             new() { Input = "input", ModelSelection = new() { ModelId = "a", ProfileName = "b" } },
             new OpenAiRequest(){ Input = "input", OpenAi = new() { IdempotencyKey = "bad\r\nheader" } },
-            new OpenAiRequest(){ Input = "input", OpenAi = new() { Metadata = new Dictionary<string, string> { ["k"] = new string('x', 513) } } }];
+            new OpenAiRequest(){ Input = "input", OpenAi = new() { Metadata = new Dictionary<string, string> { ["k"] = new string('x', 513) } } },];
         foreach(var request in invalid)
             Assert.Equal(StructuredErrorKind.InvalidRequest, (await client.ExecuteAsync(TaskContract(), request, TestContext.Current.CancellationToken)).Error!.Kind);
 
@@ -402,7 +402,8 @@ public sealed class OpenAiClientTests
         using var handler = new Handler(_ => System.Threading.Tasks.Task.FromResult(Response(Envelope(output:
         [new { type = "reasoning", summary = new[] { new { text = "sensitive" } } },
          new { type = "message", role = "assistant", status = "completed", content = new[]
-         { new { type = "output_text", text = "{\"value\":" }, new { type = "output_text", text = "42}" } }, }]))));
+         { new { type = "output_text", text = "{\"value\":" }, new { type = "output_text", text = "42}" } }, },
+        ]))));
         using var http = new HttpClient(handler);
         var result = await Client(http).ExecuteAsync(TaskContract(), new() { Input = "input" }, TestContext.Current.CancellationToken);
         Assert.Equal(42, result.EnsureSuccess().Value);

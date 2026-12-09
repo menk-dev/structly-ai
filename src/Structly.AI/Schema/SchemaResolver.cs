@@ -262,7 +262,7 @@ static class SchemaResolver
             Fail(path, "SerializationOverride", "Only default built-in string-enum converters on enum types or properties are supported.");
 
         Type[] rejected = [typeof(JsonExtensionDataAttribute), typeof(JsonIncludeAttribute),
-            typeof(JsonPolymorphicAttribute), typeof(JsonDerivedTypeAttribute), typeof(JsonNumberHandlingAttribute), typeof(JsonObjectCreationHandlingAttribute)];
+            typeof(JsonPolymorphicAttribute), typeof(JsonDerivedTypeAttribute), typeof(JsonNumberHandlingAttribute), typeof(JsonObjectCreationHandlingAttribute),];
         if(rejected.Any(x => member.IsDefined(x, true)))
             Fail(path, "SerializationOverride", "Custom converters, inclusion, extension data, polymorphism, number handling and population overrides are unsupported.");
     }

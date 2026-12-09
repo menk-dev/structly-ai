@@ -22,7 +22,7 @@ public sealed class BatchPreparationTests
         var prepared = client.PrepareResponseBatch(task,
         [
             new("default", new() { Input = "input" }),
-            new("override", new() { Input = "input", MaxOutputTokens = 1600 })
+            new("override", new() { Input = "input", MaxOutputTokens = 1600 }),
         ]);
         var caps = prepared.Jsonl.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(line)

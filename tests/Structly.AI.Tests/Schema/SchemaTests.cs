@@ -199,7 +199,7 @@ public sealed class SchemaTests
             typeof(PopulateDto), typeof(Box<Flags>), typeof(Box<Aliases>), typeof(Box<EmptyEnum>), typeof(Box<BadWireEnum>),
             typeof(Box<DuplicateWireEnum>), typeof(Box<OnlyEnumerable>), typeof(BadStringTarget), typeof(BadNumberTarget),
             typeof(BadCollectionTarget), typeof(BadBounds), typeof(BadNumberBounds), typeof(BadVocabulary), typeof(BadPattern),
-            typeof(BadFormat), typeof(IndexerDto), typeof(FieldsOnly)];
+            typeof(BadFormat), typeof(IndexerDto), typeof(FieldsOnly),];
         foreach(var type in types)
             yield return [type];
     }
