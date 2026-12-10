@@ -93,7 +93,7 @@ public sealed partial class GeminiClient
         if(!completed)
             return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
 
-        var result = Finish(text.ToString(), summaries.Select(x => x.ToString()).ToList(), status, request, output, execution);
+        var result = Finish(text.ToString(), summaries.Select(x => x.ToString().TrimEnd()).Where(x => x.Length != 0).ToList(), status, request, output, execution);
         await Progress(StructuredProgressKind.Completed).ConfigureAwait(false);
         return result;
 

@@ -91,7 +91,9 @@ Provider error messages are not copied into results.
 Usage metadata maps reported token counts without computing totals:
 `total_input_tokens` to `InputTokens`, `total_output_tokens` to `OutputTokens`,
 `total_thought_tokens` to `ReasoningTokens`, `total_cached_tokens` to
-`CachedInputTokens`, and `total_tokens` to `TotalTokens`.
+`CachedInputTokens`, and `total_tokens` to `TotalTokens`. Gemini reports thought
+tokens separately, so `OutputTokens` excludes `ReasoningTokens`. Interactions
+returns no `id` when `store` is false, so `Metadata.ResponseId` is null.
 
 Non-text message parts return `InvalidRequest`. The client implements
 `IStructuredClient` and `ITextClient`.
@@ -117,7 +119,7 @@ named profiles. Model support for each level is provider-specific.
 
 `IncludeReasoningSummary` sets `generation_config.thinking_summaries` to `auto`.
 Gemini returns thought summaries in `thought` steps. Each thought step becomes
-one summary entry, and entries are joined with newlines in
+one summary entry with trailing whitespace removed, and entries are joined with newlines in
 `Metadata.ReasoningSummary`. When summaries are not requested, thought steps are
 excluded from output, metadata and progress. Thought signatures are ignored.
 

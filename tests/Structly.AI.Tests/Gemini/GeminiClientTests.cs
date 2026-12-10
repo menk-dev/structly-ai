@@ -437,7 +437,9 @@ public sealed class GeminiClientTests
 
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"googleapis.com","reason":"API_KEY_EXPIRED"}]}}""", StructuredErrorKind.Authentication, false)]
+    [InlineData(HttpStatusCode.BadRequest, """[{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}]""", StructuredErrorKind.Authentication, false)]
     [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"bad argument"}}""", StructuredErrorKind.ProviderRejected, false)]
+    [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"model unavailable","code":"not_found"}}""", StructuredErrorKind.ProviderRejected, false)]
     [InlineData(HttpStatusCode.Unauthorized, "{}", StructuredErrorKind.Authentication, false)]
     [InlineData(HttpStatusCode.Forbidden, "{}", StructuredErrorKind.PermissionDenied, false)]
     [InlineData(HttpStatusCode.TooManyRequests, "{}", StructuredErrorKind.RateLimited, true)]
@@ -571,7 +573,7 @@ public sealed class GeminiClientTests
             Assert.Equal("auto", config.GetProperty("thinking_summaries").GetString());
             return ResponseEnvelopes.ToHttpResponse(Interaction("completed",
                 new { type = "thought", signature = "sig", summary = new[] { new { type = "text", text = "fir" }, new { type = "text", text = "st" } } },
-                new { type = "thought", signature = "sig", summary = new[] { new { type = "text", text = "second" } } },
+                new { type = "thought", signature = "sig", summary = new[] { new { type = "text", text = "second\n\n\n" } } },
                 new { type = "thought", signature = "sig", summary = Array.Empty<object>() },
                 new { type = "model_output", content = new[] { new { type = "text", text = "answer" } } }));
         }));
@@ -608,7 +610,7 @@ public sealed class GeminiClientTests
                 """{"event_type":"interaction.created","event_id":"e1","interaction":{"id":"int-1","model":"gemini-v","status":"in_progress"}}""",
                 """{"event_type":"step.start","index":0,"step":{"type":"thought"}}""",
                 """{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"Plan"}}}""",
-                """{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"ning"}}}""",
+                """{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"ning\n\n\n"}}}""",
                 """{"event_type":"step.delta","index":0,"delta":{"type":"thought_signature","signature":"sig"}}""",
                 """{"event_type":"step.stop","index":0}""",
                 """{"event_type":"some.future_event"}""",

@@ -11,7 +11,12 @@ public sealed partial class GeminiClient
         try
         {
             using var document = await ProviderTransport.ReadJsonDocumentAsync(response, _maxResponseBytes, execution).ConfigureAwait(false);
-            var details = Property(Property(document.RootElement, "error"), "details");
+            // The Interactions endpoint wraps the Google API error object in a one-element array.
+            var root = document.RootElement;
+            if(root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 1)
+                root = root[0];
+
+            var details = Property(Property(root, "error"), "details");
             return details.ValueKind == JsonValueKind.Array && details.EnumerateArray().Any(detail =>
                 Text(detail, "@type") == "type.googleapis.com/google.rpc.ErrorInfo" &&
                 Text(detail, "domain") == "googleapis.com" &&
@@ -45,7 +50,7 @@ public sealed partial class GeminiClient
 
                     break;
                 case "thought":
-                    var summary = String.Concat(Content(Property(step, "summary")).Select(PartText));
+                    var summary = String.Concat(Content(Property(step, "summary")).Select(PartText)).TrimEnd();
                     if(summary.Length != 0)
                         summaries.Add(summary);
 
@@ -58,6 +63,7 @@ public sealed partial class GeminiClient
         return Finish(text.ToString(), summaries, Text(root, "status"), request, output, execution);
     }
 
+    // Gemini ends each summary paragraph with blank lines; entries are trimmed before joining.
     // Interactions reports completion through status. It documents no finish reason or safety block signal,
     // so provider refusals surface as failed interactions.
     static StructuredResult<T> Finish<T>(string text, List<string> summaries, string? status, StructuredRequest request,
