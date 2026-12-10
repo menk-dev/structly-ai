@@ -21,16 +21,16 @@ checks supported output types during compilation.
 Install the core package and the OpenAI provider from nuget.org for the example below:
 
 ```sh
-dotnet add package Structly.AI --version 0.14.0
-dotnet add package Structly.AI.OpenAI --version 0.14.0
+dotnet add package Structly.AI --version 0.15.0
+dotnet add package Structly.AI.OpenAI --version 0.15.0
 ```
 
 Optional packages add [ASP.NET Core and Generic Host integration](https://github.com/menk-dev/structly-ai/blob/main/docs/hosting.md)
 and [offline testing utilities](https://github.com/menk-dev/structly-ai/blob/main/docs/testing.md):
 
 ```sh
-dotnet add package Structly.AI.Hosting --version 0.14.0
-dotnet add package Structly.AI.Testing --version 0.14.0
+dotnet add package Structly.AI.Hosting --version 0.15.0
+dotnet add package Structly.AI.Testing --version 0.15.0
 ```
 
 See [installation and debug symbols](https://github.com/menk-dev/structly-ai/blob/main/docs/installation.md) for details.
