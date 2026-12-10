@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- **Breaking:** `Structly.AI.Gemini` now uses the generally available Interactions API (`POST /v1/interactions`) instead of `generateContent`. `GeminiOptions.BaseAddress` defaults to `https://generativelanguage.googleapis.com/v1/`. Every request sets `store: false`, so Gemini does not keep requests or responses.
+- Support `ReasoningEffort` (`generation_config.thinking_level`), `IncludeReasoningSummary` (`thinking_summaries: auto`, exposed in `Metadata.ReasoningSummary` and `ReasoningSummaryDelta` progress) and `Stream` (Interactions SSE events) for Gemini. Add `GeminiOptions.InactivityTimeout` for streaming calls. Named Gemini profiles accept reasoning effort.
+- Classify Gemini results by interaction status: `incomplete` returns `IncompleteOutput` and `failed` returns `ProviderRejected`. **Breaking:** Interactions documents no finish reason or safety block signal, so Gemini no longer reports `Refused`. Invalid API keys wrapped in an array error body return `Authentication`.
+- **Breaking:** `ResponseEnvelopes.CompleteFromRequest` reads Gemini schemas from `response_format.schema` and no longer recognizes `generateContent` request bodies.
+- Document how each provider maps `ReasoningEffort`, `IncludeReasoningSummary` and `Stream`. Mistral continues to reject reasoning summaries because its thinking chunks are raw traces.
+
 ## 0.13.0
 
 - Add `Structly.AI.Gemini`, a BYOK `IStructuredClient` and `ITextClient` for the Gemini Developer API `generateContent` endpoint with named model profiles, `responseJsonSchema` structured output, HTTPS-only base addresses and disabled automatic redirects on the hosted transport.
