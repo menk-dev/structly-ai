@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- Add `Structly.AI.Gemini`, a BYOK `IStructuredClient` and `ITextClient` for the Gemini Developer API `generateContent` endpoint with named model profiles, `responseJsonSchema` structured output, HTTPS-only base addresses and disabled automatic redirects on the hosted transport.
+- Support multiple providers in `AiProviderBuilder` and `StructlyAiBuilder` with `UseDefaultProvider`, per-provider HTTP client configuration, usage observers, keyed `IStructuredClient` registrations and provider-selecting `StructlyAi.ExecuteAsync` / `ExecuteTaskAsync` overloads.
+- Make `DefaultModel` optional on `OpenAiClientOptions`, `OpenAiOptions` and `MistralOptions`; requests without a model return `InvalidRequest` before credential resolution.
+- Add shared `ITextClient`, `IConversationClient`, `IEmbeddingClient` and `IImageClient` interfaces, implemented by the OpenAI and Mistral clients.
+- Move batch contracts and shared provider runtime types into `Structly.AI`, and add `CaptureRawResponse` and `CaptureOutputText` to `StructuredRequest`.
+- **Breaking:** `Structly.AI.Testing` no longer depends on `Structly.AI.OpenAI`. Replace `OpenAiTestFixture` with `ProviderTestFixture<TClient>` / `ProviderTestFixture.Create(...)`. `ResponseEnvelopes.CompleteFromSchema(...)` is new, and `CompleteFromRequest(...)` reads schemas from Responses, Chat Completions and Gemini requests.
+- Require .NET SDK 10.0.405 and update Microsoft.Extensions packages to 11.0.1.
+
 ## 0.12.0
 
 - Add SSE response and delta builders, reasoning-summary envelopes, and automatic streaming responses for queued OpenAI test fixture requests.
