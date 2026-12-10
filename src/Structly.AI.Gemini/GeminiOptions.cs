@@ -19,9 +19,11 @@ public sealed class GeminiOptions : IStructuredUsageOptions
     public Uri BaseAddress { get; set; } = new("https://generativelanguage.googleapis.com/v1beta/");
     /// <summary>Gets or sets the execution budget, including credential resolution and response processing.</summary>
     public TimeSpan TotalTimeout { get; set; } = TimeSpan.FromSeconds(120);
+    /// <summary>Gets or sets the default SSE inactivity budget for streaming calls. Per-call settings override it.</summary>
+    public TimeSpan? InactivityTimeout { get; set; }
     /// <summary>Gets or sets the clock used for execution deadlines and retry dates.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
-    /// <summary>Gets or sets the response envelope size limit in bytes.</summary>
+    /// <summary>Gets or sets the response size limit in bytes, including all SSE bytes when streaming.</summary>
     public int MaxResponseBytes { get; set; } = 16 * 1024 * 1024;
     /// <summary>Gets or sets the best-effort usage observer.</summary>
     public Func<StructuredUsageEvent, CancellationToken, ValueTask>? UsageObserver { get; set; }

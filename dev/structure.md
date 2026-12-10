@@ -81,5 +81,6 @@ the project root. Tests mirror these features under `Mistral/` with a shared off
 fixture in `Support/`.
 
 `Structly.AI.Gemini` depends only on core. `Responses/` builds GenerateContent
-payloads and reads candidate text, finish reasons and usage. The project root
+payloads, reads candidate text, thought summaries, finish reasons and usage, and parses
+SSE chunks from `streamGenerateContent`. The project root
 contains the client, configuration and optional hosting registration.

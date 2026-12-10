@@ -2,7 +2,7 @@ namespace Structly.AI.Gemini;
 
 public sealed partial class GeminiClient
 {
-    static Dictionary<string, object> CreatePayload<T>(StructuredRequest request, string? instructions, BoundOutput<T>? output)
+    static Dictionary<string, object> CreatePayload<T>(StructuredRequest request, ReasoningEffort? effort, string? instructions, BoundOutput<T>? output)
     {
         if((request.Input is null) == (request.Messages is null))
             throw new ArgumentException("Select text input or messages.");
@@ -62,6 +62,18 @@ public sealed partial class GeminiClient
         var generationConfig = new Dictionary<string, object>();
         if(request.MaxOutputTokens is { } maxTokens)
             generationConfig["maxOutputTokens"] = maxTokens;
+
+        if(effort is not null || request.IncludeReasoningSummary)
+        {
+            var thinking = new Dictionary<string, object>();
+            if(effort is { } level)
+                thinking["thinkingLevel"] = level.ToString().ToLowerInvariant();
+
+            if(request.IncludeReasoningSummary)
+                thinking["includeThoughts"] = true;
+
+            generationConfig["thinkingConfig"] = thinking;
+        }
 
         if(output is not null)
         {

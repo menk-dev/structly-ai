@@ -33,8 +33,7 @@ public sealed partial class GeminiClient
             RawResponse = request.CaptureRawResponse ? root : null,
         };
 
-        var block = Text(Property(root, "promptFeedback"), "blockReason");
-        if(!String.IsNullOrEmpty(block) && block != "BLOCK_REASON_UNSPECIFIED")
+        if(IsPromptBlocked(root))
             return execution.CreateFailure<T>(StructuredErrorKind.Refused);
 
         var candidates = Property(root, "candidates");
@@ -42,12 +41,21 @@ public sealed partial class GeminiClient
             return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
 
         var candidate = candidates[0];
-        var finish = Text(candidate, "finishReason");
+        var summaries = new List<string>();
+        var text = ReadParts(Property(Property(candidate, "content"), "parts"), summaries);
+        return Finish(text, summaries, Text(candidate, "finishReason"), request, output, execution);
+    }
+
+    static StructuredResult<T> Finish<T>(string? text, List<string> summaries, string? finish, StructuredRequest request,
+        BoundOutput<T>? output, ProviderExecution execution)
+    {
+        if(request.IncludeReasoningSummary && summaries.Count != 0)
+            execution.Metadata = execution.Metadata with { ReasoningSummary = String.Join("\n", summaries) };
+
         if(finish is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "LANGUAGE" or
             "ESCALATION" or "PUP_LIMITED_DISABLED" or "IMAGE_SAFETY" or "IMAGE_PROHIBITED_CONTENT" or "IMAGE_RECITATION")
             return execution.CreateFailure<T>(StructuredErrorKind.Refused);
 
-        var text = ReadOutputText(Property(Property(candidate, "content"), "parts"));
         if(request.CaptureOutputText)
             execution.Metadata = execution.Metadata with { OutputText = text };
 
@@ -62,7 +70,11 @@ public sealed partial class GeminiClient
             : output.ReadOutput(text, execution.Metadata);
     }
 
-    static string? ReadOutputText(JsonElement parts)
+    static bool IsPromptBlocked(JsonElement root)
+        => Text(Property(root, "promptFeedback"), "blockReason") is { Length: > 0 } block && block != "BLOCK_REASON_UNSPECIFIED";
+
+    // Thought parts are summaries when includeThoughts is requested. Each part is one summary entry.
+    static string? ReadParts(JsonElement parts, List<string> summaries)
     {
         if(parts.ValueKind != JsonValueKind.Array)
             return null;
@@ -70,7 +82,15 @@ public sealed partial class GeminiClient
         var text = new StringBuilder();
         foreach(var part in parts.EnumerateArray())
         {
-            if(Property(part, "thought").ValueKind == JsonValueKind.True || IsThoughtSignaturePart(part))
+            if(IsThought(part))
+            {
+                if(Text(part, "text") is { Length: > 0 } summary)
+                    summaries.Add(summary);
+
+                continue;
+            }
+
+            if(IsThoughtSignaturePart(part))
                 continue;
 
             if(Text(part, "text") is not { } value)
@@ -81,6 +101,8 @@ public sealed partial class GeminiClient
 
         return text.ToString();
     }
+
+    static bool IsThought(JsonElement part) => Property(part, "thought").ValueKind == JsonValueKind.True;
 
     static bool IsThoughtSignaturePart(JsonElement part)
     {

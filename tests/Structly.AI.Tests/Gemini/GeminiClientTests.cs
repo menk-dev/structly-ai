@@ -187,7 +187,7 @@ public sealed class GeminiClientTests
         var token = TestContext.Current.CancellationToken;
         var result = await client.GenerateTextAsync(new()
         {
-            Request = new() { Input = "input", Stream = true, CredentialResolver = _ => throw new InvalidOperationException() },
+            Request = new() { Input = "input", Progress = (_, _) => ValueTask.CompletedTask, CredentialResolver = _ => throw new InvalidOperationException() },
         }, token);
         Assert.Equal(StructuredErrorKind.InvalidRequest, result.Error!.Kind);
 
@@ -268,7 +268,7 @@ public sealed class GeminiClientTests
     [InlineData("DefaultModel:ModelId", "models/")]
     [InlineData("DefaultModel:ModelId", "../evil")]
     [InlineData("DefaultModel:ModelId", "model:override")]
-    [InlineData("DefaultModel:ReasoningEffort", "Low")]
+    [InlineData("InactivityTimeout", "00:00:00")]
     [InlineData("TotalTimeout", "00:00:00")]
     [InlineData("MaxResponseBytes", "0")]
     public async Task Hosted_invalid_settings_fail_startup_without_leaking_key(string key, string value)
@@ -328,7 +328,8 @@ public sealed class GeminiClientTests
             new OpenAiRequest { Input = "input" },
             new() { Input = "input", InactivityTimeout = TimeSpan.FromSeconds(5) },
             new() { Input = "input", Progress = (_, _) => ValueTask.CompletedTask },
-            new() { Input = "input", IncludeReasoningSummary = true },
+            new() { Input = "input", Stream = true, InactivityTimeout = TimeSpan.Zero },
+            new() { Input = "input", Stream = true, CaptureRawResponse = true },
             new() { Input = "input", TotalTimeout = TimeSpan.Zero },
             new() { Input = "input", MaxOutputTokens = 0 },
             new() { Input = "input", Messages = [new(MessageRole.User, [new TextPart("hello")])] },
@@ -337,7 +338,6 @@ public sealed class GeminiClientTests
             new() { Messages = [new(MessageRole.User, [new TextPart("hello") { CacheBreakpoint = true }])] },
             new() { Messages = [new(MessageRole.User, [new TextPart("hi")]), new(MessageRole.System, [new TextPart("late")])] },
             new() { Input = "input", ModelSelection = new() { ModelId = "bad/model" } },
-            new() { Input = "input", ModelSelection = new() { ModelId = "gemini-test", ReasoningEffort = ReasoningEffort.Low } },
         ];
         foreach(var invalid in invalidRequests)
         {
@@ -594,6 +594,153 @@ public sealed class GeminiClientTests
 
         return handler;
     }
+
+    [Fact]
+    public async Task Reasoning_effort_and_summary_map_to_thinking_config_and_metadata()
+    {
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var thinking = document.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig");
+            Assert.Equal("high", thinking.GetProperty("thinkingLevel").GetString());
+            Assert.True(thinking.GetProperty("includeThoughts").GetBoolean());
+            return ResponseEnvelopes.ToHttpResponse(JsonSerializer.SerializeToElement(new
+            {
+                candidates = new[]
+                {
+                    new
+                    {
+                        finishReason = "STOP",
+                        content = new { parts = new object[] { new { thought = true, text = "first" }, new { thought = true, text = "second" }, new { text = "answer" } } },
+                    },
+                },
+            }));
+        }));
+        var client = new GeminiClient(http, new()
+        {
+            ApiKey = "client-key",
+            Profiles = new() { ["deep"] = new() { ModelId = "gemini-test", ReasoningEffort = ReasoningEffort.Low } },
+        });
+        var result = await client.GenerateTextAsync(new()
+        {
+            Request = new()
+            {
+                Input = "input",
+                IncludeReasoningSummary = true,
+                ModelSelection = new() { ProfileName = "deep", ReasoningEffort = ReasoningEffort.High },
+            },
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal("answer", result.EnsureSuccess());
+        Assert.Equal("first\nsecond", result.Metadata.ReasoningSummary);
+    }
+
+    [Fact]
+    public async Task Thought_parts_are_not_exposed_without_summary_request()
+    {
+        using var http = new HttpClient(new Handler((_, _) => Task.FromResult(ResponseEnvelopes.ToHttpResponse(Completed("answer")))));
+        var result = await Client(http).GenerateTextAsync(new() { Request = new() { Input = "input" } },
+            TestContext.Current.CancellationToken);
+        Assert.Equal("answer", result.EnsureSuccess());
+        Assert.Null(result.Metadata.ReasoningSummary);
+    }
+
+    [Fact]
+    public async Task Streaming_reports_ordered_progress_and_validates_typed_output()
+    {
+        var task = StructuredTask.Create<Answer>("Extract the value.");
+        using var http = new HttpClient(new Handler(async (request, token) =>
+        {
+            Assert.Equal("https://generativelanguage.googleapis.com/v1beta/models/gemini-test:streamGenerateContent?alt=sse", request.RequestUri!.AbsoluteUri);
+            using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Assert.True(document.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("includeThoughts").GetBoolean());
+            return Sse(
+                """{"responseId":"stream-id","modelVersion":"gemini-v","candidates":[{"content":{"parts":[{"thought":true,"text":"Plan"},{"thought":true,"text":"ning"}]}}]}""",
+                """{"candidates":[{"content":{"parts":[{"text":"{\"value\":"}]}}],"usageMetadata":{"promptTokenCount":2}}""",
+                """{"candidates":[{"content":{"parts":[{"text":"\"42\"}","thoughtSignature":"sig"}]},"finishReason":"STOP"}]}""",
+                """{"candidates":[{"content":{"parts":[]}}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":5,"totalTokenCount":7}}""");
+        }));
+        var progress = new List<StructuredProgress>();
+        var result = await Client(http).ExecuteAsync(task, new StructuredRequest
+        {
+            Input = "input",
+            Stream = true,
+            IncludeReasoningSummary = true,
+            CaptureOutputText = true,
+            InactivityTimeout = TimeSpan.FromSeconds(5),
+            Progress = (item, _) =>
+            {
+                progress.Add(item);
+                return ValueTask.CompletedTask;
+            },
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal("42", result.EnsureSuccess().Value);
+        Assert.Equal("stream-id", result.Metadata.ResponseId);
+        Assert.Equal("gemini-v", result.Metadata.ResolvedModel);
+        Assert.Equal("{\"value\":\"42\"}", result.Metadata.OutputText);
+        Assert.Equal("Planning", result.Metadata.ReasoningSummary);
+        Assert.Equal(7, result.Metadata.Usage!.TotalTokens);
+        StructuredProgressKind[] expected =
+        [
+            StructuredProgressKind.Started,
+            StructuredProgressKind.ReasoningSummaryDelta,
+            StructuredProgressKind.ReasoningSummaryDelta,
+            StructuredProgressKind.OutputTextDelta,
+            StructuredProgressKind.OutputTextDelta,
+            StructuredProgressKind.Completed,
+        ];
+        Assert.Equal(expected, progress.Select(x => x.Kind).ToArray());
+        Assert.All(progress.Where(x => x.Kind == StructuredProgressKind.ReasoningSummaryDelta), x => Assert.Equal(0, x.SummaryIndex));
+        Assert.Equal("\"42\"}", progress[4].TextDelta);
+        Assert.Equal("stream-id", progress[^1].ResponseId);
+    }
+
+    [Fact]
+    public async Task Streaming_omits_thought_progress_without_summary_request()
+    {
+        using var http = new HttpClient(new Handler((_, _) => Task.FromResult(Sse(
+            """{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"}]}}]}""",
+            """{"candidates":[{"content":{"parts":[{"text":"answer"}]},"finishReason":"STOP"}]}"""))));
+        var progress = new List<StructuredProgress>();
+        var result = await Client(http).GenerateTextAsync(new()
+        {
+            Request = new()
+            {
+                Input = "input",
+                Stream = true,
+                Progress = (item, _) =>
+                {
+                    progress.Add(item);
+                    return ValueTask.CompletedTask;
+                },
+            },
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal("answer", result.EnsureSuccess());
+        Assert.Null(result.Metadata.ReasoningSummary);
+        Assert.DoesNotContain(progress, x => x.Kind == StructuredProgressKind.ReasoningSummaryDelta);
+    }
+
+    [Theory]
+    [InlineData(StructuredErrorKind.InvalidResponse, """{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}""")]
+    [InlineData(StructuredErrorKind.InvalidResponse, """{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}]}""", """{"candidates":[{"content":{"parts":[{"text":"b"}]}}]}""")]
+    [InlineData(StructuredErrorKind.InvalidResponse, """{"error":{"code":500,"message":"private"}}""")]
+    [InlineData(StructuredErrorKind.InvalidResponse, """{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f"}}]},"finishReason":"STOP"}]}""")]
+    [InlineData(StructuredErrorKind.Refused, """{"promptFeedback":{"blockReason":"SAFETY"}}""")]
+    [InlineData(StructuredErrorKind.Refused, """{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"SAFETY"}]}""")]
+    [InlineData(StructuredErrorKind.IncompleteOutput, """{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"MAX_TOKENS"}]}""")]
+    public async Task Streaming_classifies_terminal_states(StructuredErrorKind kind, params string[] frames)
+    {
+        using var http = new HttpClient(new Handler((_, _) => Task.FromResult(Sse(frames))));
+        var result = await Client(http).GenerateTextAsync(new() { Request = new() { Input = "input", Stream = true } },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(kind, result.Error!.Kind);
+        Assert.DoesNotContain("private", result.Error.Message, StringComparison.Ordinal);
+    }
+
+    static HttpResponseMessage Sse(params string[] frames) => new()
+    {
+        Content = new StringContent(String.Concat(frames.Select(x => $"data: {x}\r\n\r\n")), Encoding.UTF8, "text/event-stream"),
+    };
 
     static GeminiClient Client(HttpClient http) => new(http, new() { ApiKey = "client-key", DefaultModel = new() { ModelId = "gemini-test" } });
 

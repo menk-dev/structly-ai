@@ -77,6 +77,46 @@ metadata maps Gemini's reported token counts without computing totals:
 reports `candidatesTokenCount` separately from `thoughtsTokenCount`,
 `OutputTokens` excludes `ReasoningTokens`.
 
-This version supports non-streaming generation. Streaming controls, reasoning
-controls, and non-text message parts return `InvalidRequest`. The client
-implements `IStructuredClient` and `ITextClient`.
+Non-text message parts return `InvalidRequest`. The client implements
+`IStructuredClient` and `ITextClient`.
+
+## Streaming, reasoning and summaries
+
+```csharp
+var result = await client.ExecuteAsync(task, new StructuredRequest
+{
+    Input = input,
+    Stream = true,
+    InactivityTimeout = TimeSpan.FromSeconds(15),
+    IncludeReasoningSummary = true,
+    ModelSelection = new() { ModelId = modelId, ReasoningEffort = ReasoningEffort.High },
+    Progress = (item, token) => DisplayAsync(item, token),
+}, cancellationToken);
+var summary = result.Metadata.ReasoningSummary;
+```
+
+`DisplayAsync` is an application callback. `ReasoningEffort` maps to
+`generationConfig.thinkingConfig.thinkingLevel` as `low`, `medium` or `high`, on
+requests and named profiles. Use a model that accepts thinking levels, such as a
+Gemini 3 model; models that only accept a thinking token budget reject the
+request. The client does not translate effort into token budgets.
+
+`IncludeReasoningSummary` sets `thinkingConfig.includeThoughts`. Gemini returns
+[thought summaries](https://ai.google.dev/gemini-api/docs/thinking#summaries) as
+parts marked `thought`. Each thought part in a buffered response becomes one
+summary entry, and entries are joined with newlines in
+`Metadata.ReasoningSummary`. When summaries are not requested, thought parts are
+excluded from output, metadata and progress.
+
+`Stream=true` calls `streamGenerateContent?alt=sse`. Progress reports `Started`,
+then `ReasoningSummaryDelta` and `OutputTextDelta` fragments with `OutputIndex`
+0, then `Completed` after output validation. Contiguous thought fragments form
+one summary entry, and output text ends it; `SummaryIndex` identifies the entry.
+The stream must deliver a candidate finish reason before it closes. Content after
+the finish reason, error frames and unsupported parts return `InvalidResponse`.
+Usage is read from the latest chunk that reports it. Streaming rejects
+`CaptureRawResponse` because the protocol supplies chunks rather than one final
+envelope.
+
+`GeminiOptions.InactivityTimeout` applies only to streaming; per-call settings
+override it. `MaxResponseBytes` limits all SSE bytes in a streamed response.
