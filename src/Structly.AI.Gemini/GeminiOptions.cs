@@ -16,7 +16,7 @@ public sealed class GeminiOptions : IStructuredUsageOptions
     /// <summary>Gets or sets named model profiles.</summary>
     public Dictionary<string, ModelSelection> Profiles { get; set; } = new(StringComparer.Ordinal);
     /// <summary>Gets or sets the absolute HTTPS API directory ending in a slash.</summary>
-    public Uri BaseAddress { get; set; } = new("https://generativelanguage.googleapis.com/v1beta/");
+    public Uri BaseAddress { get; set; } = new("https://generativelanguage.googleapis.com/v1/");
     /// <summary>Gets or sets the execution budget, including credential resolution and response processing.</summary>
     public TimeSpan TotalTimeout { get; set; } = TimeSpan.FromSeconds(120);
     /// <summary>Gets or sets the default SSE inactivity budget for streaming calls. Per-call settings override it.</summary>

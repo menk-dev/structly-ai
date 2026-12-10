@@ -25,96 +25,79 @@ public sealed partial class GeminiClient
 
     static StructuredResult<T> ReadResponse<T>(JsonElement root, StructuredRequest request, BoundOutput<T>? output, ProviderExecution execution)
     {
-        execution.Metadata = execution.Metadata with
-        {
-            ResponseId = Text(root, "responseId"),
-            ResolvedModel = Text(root, "modelVersion"),
-            Usage = ReadUsage(Property(root, "usageMetadata"), execution.Warnings),
-            RawResponse = request.CaptureRawResponse ? root : null,
-        };
+        ReadIdentity(root, execution);
+        if(request.CaptureRawResponse)
+            execution.Metadata = execution.Metadata with { RawResponse = root };
 
-        if(IsPromptBlocked(root))
-            return execution.CreateFailure<T>(StructuredErrorKind.Refused);
-
-        var candidates = Property(root, "candidates");
-        if(candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() != 1)
+        var steps = Property(root, "steps");
+        if(steps.ValueKind != JsonValueKind.Array)
             return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
 
-        var candidate = candidates[0];
+        var text = new StringBuilder();
         var summaries = new List<string>();
-        var text = ReadParts(Property(Property(candidate, "content"), "parts"), summaries);
-        return Finish(text, summaries, Text(candidate, "finishReason"), request, output, execution);
+        foreach(var step in steps.EnumerateArray())
+        {
+            switch(Text(step, "type"))
+            {
+                case "model_output":
+                    foreach(var part in Content(Property(step, "content")))
+                        text.Append(PartText(part));
+
+                    break;
+                case "thought":
+                    var summary = String.Concat(Content(Property(step, "summary")).Select(PartText));
+                    if(summary.Length != 0)
+                        summaries.Add(summary);
+
+                    break;
+                default:
+                    throw new JsonException("Unsupported step.");
+            }
+        }
+
+        return Finish(text.ToString(), summaries, Text(root, "status"), request, output, execution);
     }
 
-    static StructuredResult<T> Finish<T>(string? text, List<string> summaries, string? finish, StructuredRequest request,
+    // Interactions reports completion through status. It documents no finish reason or safety block signal,
+    // so provider refusals surface as failed interactions.
+    static StructuredResult<T> Finish<T>(string text, List<string> summaries, string? status, StructuredRequest request,
         BoundOutput<T>? output, ProviderExecution execution)
     {
         if(request.IncludeReasoningSummary && summaries.Count != 0)
             execution.Metadata = execution.Metadata with { ReasoningSummary = String.Join("\n", summaries) };
 
-        if(finish is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "LANGUAGE" or
-            "ESCALATION" or "PUP_LIMITED_DISABLED" or "IMAGE_SAFETY" or "IMAGE_PROHIBITED_CONTENT" or "IMAGE_RECITATION")
-            return execution.CreateFailure<T>(StructuredErrorKind.Refused);
-
         if(request.CaptureOutputText)
             execution.Metadata = execution.Metadata with { OutputText = text };
 
-        if(finish is "MAX_TOKENS" or "CONTINUATION")
-            return execution.CreateFailure<T>(StructuredErrorKind.IncompleteOutput);
-
-        if(finish != "STOP" || String.IsNullOrWhiteSpace(text))
-            return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
-
-        return output is null
-            ? StructuredResult<T>.Success((T)(object)text, execution.Metadata)
-            : output.ReadOutput(text, execution.Metadata);
-    }
-
-    static bool IsPromptBlocked(JsonElement root)
-        => Text(Property(root, "promptFeedback"), "blockReason") is { Length: > 0 } block && block != "BLOCK_REASON_UNSPECIFIED";
-
-    // Thought parts are summaries when includeThoughts is requested. Each part is one summary entry.
-    static string? ReadParts(JsonElement parts, List<string> summaries)
-    {
-        if(parts.ValueKind != JsonValueKind.Array)
-            return null;
-
-        var text = new StringBuilder();
-        foreach(var part in parts.EnumerateArray())
+        return status switch
         {
-            if(IsThought(part))
-            {
-                if(Text(part, "text") is { Length: > 0 } summary)
-                    summaries.Add(summary);
-
-                continue;
-            }
-
-            if(IsThoughtSignaturePart(part))
-                continue;
-
-            if(Text(part, "text") is not { } value)
-                return null;
-
-            text.Append(value);
-        }
-
-        return text.ToString();
+            "incomplete" => execution.CreateFailure<T>(StructuredErrorKind.IncompleteOutput),
+            "failed" => execution.CreateFailure<T>(StructuredErrorKind.ProviderRejected),
+            "completed" when !String.IsNullOrWhiteSpace(text) => output is null
+                ? StructuredResult<T>.Success((T)(object)text, execution.Metadata)
+                : output.ReadOutput(text, execution.Metadata),
+            _ => execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse),
+        };
     }
 
-    static bool IsThought(JsonElement part) => Property(part, "thought").ValueKind == JsonValueKind.True;
+    static void ReadIdentity(JsonElement interaction, ProviderExecution execution)
+        => execution.Metadata = execution.Metadata with
+        {
+            ResponseId = Text(interaction, "id") ?? execution.Metadata.ResponseId,
+            ResolvedModel = Text(interaction, "model") ?? execution.Metadata.ResolvedModel,
+            Usage = ReadUsage(Property(interaction, "usage"), execution.Warnings) ?? execution.Metadata.Usage,
+        };
 
-    static bool IsThoughtSignaturePart(JsonElement part)
-    {
-        if(part.ValueKind != JsonValueKind.Object || Text(part, "thoughtSignature") is not { Length: > 0 })
-            return false;
+    static JsonElement.ArrayEnumerator Content(JsonElement content)
+        => content.ValueKind switch
+        {
+            JsonValueKind.Array => content.EnumerateArray(),
+            JsonValueKind.Undefined or JsonValueKind.Null => default,
+            _ => throw new JsonException("Content must be an array."),
+        };
 
-        foreach(var property in part.EnumerateObject())
-            if(property.Name is not ("thoughtSignature" or "thought" or "partMetadata"))
-                return false;
-
-        return Property(part, "thought").ValueKind is JsonValueKind.Undefined or JsonValueKind.False;
-    }
+    static string PartText(JsonElement part)
+        => Text(part, "type") == "text" && Text(part, "text") is { } text ? text : throw new JsonException("Unsupported content.");
 
     static StructuredUsage? ReadUsage(JsonElement usage, List<StructuredWarning> warnings)
     {
@@ -142,11 +125,11 @@ public sealed partial class GeminiClient
 
         var result = new StructuredUsage
         {
-            InputTokens = ReadCount("promptTokenCount"),
-            OutputTokens = ReadCount("candidatesTokenCount"),
-            TotalTokens = ReadCount("totalTokenCount"),
-            CachedInputTokens = ReadCount("cachedContentTokenCount"),
-            ReasoningTokens = ReadCount("thoughtsTokenCount"),
+            InputTokens = ReadCount("total_input_tokens"),
+            OutputTokens = ReadCount("total_output_tokens"),
+            TotalTokens = ReadCount("total_tokens"),
+            CachedInputTokens = ReadCount("total_cached_tokens"),
+            ReasoningTokens = ReadCount("total_thought_tokens"),
         };
         return result is { InputTokens: null, OutputTokens: null, TotalTokens: null, CachedInputTokens: null, ReasoningTokens: null }
             ? null : result;

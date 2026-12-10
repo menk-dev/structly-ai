@@ -12,7 +12,7 @@ public static class ResponseEnvelopes
     public static JsonElement CompleteFromSchema(JsonElement schema, string partialJson)
         => RequestSchemaCompletion.Complete(schema, partialJson);
 
-    /// <summary>Explicitly completes output from the schema in a provider request (Responses, Chat Completions or Gemini generateContent). Supports Structly-emitted schemas, not arbitrary JSON Schema or CLR-only constraints.</summary>
+    /// <summary>Explicitly completes output from the schema in a provider request (Responses, Chat Completions or Gemini Interactions). Supports Structly-emitted schemas, not arbitrary JSON Schema or CLR-only constraints.</summary>
     public static JsonElement CompleteFromRequest(string requestJson, string partialJson)
     {
         using var request = JsonDocument.Parse(requestJson);
@@ -48,9 +48,10 @@ public static class ResponseEnvelopes
             jsonSchema.TryGetProperty("schema", out schema))
             return true;
 
-        // Gemini generateContent: generationConfig.responseJsonSchema
-        if(requestJson.TryGetProperty("generationConfig", out var generationConfig) && generationConfig.ValueKind == JsonValueKind.Object &&
-            generationConfig.TryGetProperty("responseJsonSchema", out schema) && schema.ValueKind == JsonValueKind.Object)
+        // Gemini Interactions: response_format.schema with mime_type application/json
+        if(requestJson.TryGetProperty("response_format", out responseFormat) && responseFormat.ValueKind == JsonValueKind.Object &&
+            responseFormat.TryGetProperty("mime_type", out var mimeType) && mimeType.ValueKind == JsonValueKind.String && mimeType.GetString() == "application/json" &&
+            responseFormat.TryGetProperty("schema", out schema) && schema.ValueKind == JsonValueKind.Object)
             return true;
 
         schema = default;

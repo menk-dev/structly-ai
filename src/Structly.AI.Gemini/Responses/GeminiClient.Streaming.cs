@@ -6,111 +6,135 @@ namespace Structly.AI.Gemini;
 
 public sealed partial class GeminiClient
 {
-    // streamGenerateContent with alt=sse sends one GenerateContentResponse per frame and closes the stream
-    // without a sentinel. The candidate's finishReason marks the terminal chunk; later chunks may carry usage only.
+    // Interactions streams typed events: step.start opens an indexed step, step.delta appends to it and
+    // interaction.completed carries the terminal status. A trailing [DONE] frame may follow.
     async Task<StructuredResult<T>> ReadStream<T>(HttpResponseMessage response, StructuredRequest request,
         BoundOutput<T>? output, ProviderExecution execution)
     {
         var text = new StringBuilder();
-        var summaries = new List<string>();
-        var summary = new StringBuilder();
-        string? finish = null;
-        var blocked = false;
+        var steps = new Dictionary<int, string>();
+        var summaries = new List<StringBuilder>();
+        var summarySlots = new Dictionary<int, int>();
+        string? status = null;
+        var completed = false;
         await Progress(StructuredProgressKind.Started).ConfigureAwait(false);
         await using var source = await execution.Await(response.Content.ReadAsStreamAsync(execution.Token), stream => stream.Dispose()).ConfigureAwait(false);
-        await SseStreamReader.ReadAsync(source, execution, request.InactivityTimeout ?? _inactivityTimeout, _maxResponseBytes, async (_, frame) =>
+        await SseStreamReader.ReadAsync(source, execution, request.InactivityTimeout ?? _inactivityTimeout, _maxResponseBytes, async (eventName, frame) =>
         {
+            if(frame == "[DONE]")
+                return true;
+
             using var document = JsonDocument.Parse(frame);
             var root = document.RootElement;
-            if(root.ValueKind != JsonValueKind.Object || Property(root, "error").ValueKind != JsonValueKind.Undefined)
-                throw new JsonException("Stream error.");
+            var type = Text(root, "event_type");
+            if(String.IsNullOrWhiteSpace(type) || eventName is not null && eventName != type)
+                throw new JsonException("Invalid event type.");
 
-            execution.Metadata = execution.Metadata with
+            switch(type)
             {
-                ResponseId = Text(root, "responseId") ?? execution.Metadata.ResponseId,
-                ResolvedModel = Text(root, "modelVersion") ?? execution.Metadata.ResolvedModel,
-                Usage = ReadUsage(Property(root, "usageMetadata"), execution.Warnings) ?? execution.Metadata.Usage,
-            };
+                case "interaction.created":
+                    var created = Property(root, "interaction");
+                    ReadIdentity(created, execution);
+                    status = Text(created, "status") ?? status;
+                    break;
+                case "interaction.status_update":
+                    status = Text(root, "status") ?? status;
+                    execution.Metadata = execution.Metadata with { Usage = ReadUsage(Property(root, "usage"), execution.Warnings) ?? execution.Metadata.Usage };
+                    break;
+                case "step.start":
+                    var index = Index(root);
+                    var step = Property(root, "step");
+                    var stepType = Text(step, "type");
+                    if(stepType is not ("model_output" or "thought") || !steps.TryAdd(index, stepType))
+                        throw new JsonException("Unsupported step.");
 
-            if(IsPromptBlocked(root))
-            {
-                blocked = true;
-                return true;
-            }
+                    foreach(var part in Content(Property(step, stepType == "thought" ? "summary" : "content")))
+                        await Append(index, stepType, PartText(part)).ConfigureAwait(false);
 
-            var candidates = Property(root, "candidates");
-            if(candidates.ValueKind == JsonValueKind.Undefined)
-                return false;
+                    break;
+                case "step.delta":
+                    index = Index(root);
+                    var delta = Property(root, "delta");
+                    if(!steps.TryGetValue(index, out stepType))
+                        throw new JsonException("Delta for unknown step.");
 
-            if(candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() != 1)
-                throw new JsonException("Unexpected candidate count.");
-
-            var candidate = candidates[0];
-            var parts = Property(Property(candidate, "content"), "parts");
-            if(parts.ValueKind == JsonValueKind.Array && parts.GetArrayLength() != 0)
-            {
-                if(finish is not null)
-                    throw new JsonException("Content after finish reason.");
-
-                foreach(var part in parts.EnumerateArray())
-                {
-                    if(IsThought(part))
+                    switch(Text(delta, "type"))
                     {
-                        if(Text(part, "text") is not { Length: > 0 } thought)
-                            continue;
-
-                        summary.Append(thought);
-                        if(request.IncludeReasoningSummary)
-                            await Progress(StructuredProgressKind.ReasoningSummaryDelta, thought, summaries.Count).ConfigureAwait(false);
-
-                        continue;
+                        case "text" when stepType == "model_output":
+                            await Append(index, stepType, Text(delta, "text") ?? throw new JsonException("Missing text.")).ConfigureAwait(false);
+                            break;
+                        case "thought_summary" when stepType == "thought":
+                            await Append(index, stepType, PartText(Property(delta, "content"))).ConfigureAwait(false);
+                            break;
+                        case "thought_signature" or "text_annotation_delta":
+                            break;
+                        default:
+                            throw new JsonException("Unsupported delta.");
                     }
 
-                    if(IsThoughtSignaturePart(part))
-                        continue;
-
-                    var fragment = Text(part, "text") ?? throw new JsonException("Unsupported part.");
-                    CompleteSummary();
-                    text.Append(fragment);
-                    if(fragment.Length != 0)
-                        await Progress(StructuredProgressKind.OutputTextDelta, fragment).ConfigureAwait(false);
-                }
+                    break;
+                case "step.stop":
+                    execution.Metadata = execution.Metadata with { Usage = ReadUsage(Property(root, "usage"), execution.Warnings) ?? execution.Metadata.Usage };
+                    break;
+                case "interaction.completed":
+                    var interaction = Property(root, "interaction");
+                    ReadIdentity(interaction, execution);
+                    status = Text(interaction, "status") ?? status;
+                    completed = true;
+                    return true;
+                case "error":
+                    throw new JsonException("Stream error.");
             }
 
-            finish = Text(candidate, "finishReason") ?? finish;
+            // Unknown event types are ignored; unsupported step content fails above.
             return false;
         }).ConfigureAwait(false);
 
-        CompleteSummary();
-        if(blocked)
-            return execution.CreateFailure<T>(StructuredErrorKind.Refused);
-
-        if(finish is null)
+        if(!completed)
             return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
 
-        var result = Finish(text.ToString(), summaries, finish, request, output, execution);
+        var result = Finish(text.ToString(), summaries.Select(x => x.ToString()).ToList(), status, request, output, execution);
         await Progress(StructuredProgressKind.Completed).ConfigureAwait(false);
         return result;
 
-        // Contiguous thought fragments form one summary entry; output text ends the entry.
-        void CompleteSummary()
+        // Each thought step is one summary entry. Entries are numbered when their first text arrives.
+        async ValueTask Append(int index, string stepType, string fragment)
         {
-            if(summary.Length == 0)
+            if(fragment.Length == 0)
                 return;
 
-            summaries.Add(summary.ToString());
-            summary.Clear();
+            if(stepType == "model_output")
+            {
+                text.Append(fragment);
+                await Progress(StructuredProgressKind.OutputTextDelta, fragment, index).ConfigureAwait(false);
+                return;
+            }
+
+            if(!summarySlots.TryGetValue(index, out var slot))
+            {
+                slot = summaries.Count;
+                summarySlots[index] = slot;
+                summaries.Add(new());
+            }
+
+            summaries[slot].Append(fragment);
+            if(request.IncludeReasoningSummary)
+                await Progress(StructuredProgressKind.ReasoningSummaryDelta, fragment, index, slot).ConfigureAwait(false);
         }
 
-        ValueTask Progress(StructuredProgressKind kind, string? fragment = null, int? summaryIndex = null)
+        ValueTask Progress(StructuredProgressKind kind, string? fragment = null, int? outputIndex = null, int? summaryIndex = null)
             => execution.Progress(new()
             {
                 Kind = kind,
                 TextDelta = fragment,
-                OutputIndex = fragment is null ? null : 0,
+                OutputIndex = outputIndex,
                 SummaryIndex = summaryIndex,
                 ResponseId = execution.Metadata.ResponseId,
                 ModelId = execution.Metadata.ResolvedModel,
             });
     }
+
+    static int Index(JsonElement root)
+        => Property(root, "index") is { ValueKind: JsonValueKind.Number } index && index.TryGetInt32(out var value) && value >= 0
+            ? value : throw new JsonException("Invalid step index.");
 }

@@ -1,7 +1,9 @@
 # Gemini
 
 Use the `Structly.AI.Gemini` package for free text and typed structured output
-through the [Gemini Developer API](https://aistudio.google.com/api-reference/generate-content).
+through the Gemini Developer API
+[Interactions endpoint](https://aistudio.google.com/api-reference/interactions-api/create-interaction?api-version=v1)
+(`POST /v1/interactions`).
 Use matching versions of the provider, core and optional hosting packages.
 
 ## Bring your own key
@@ -66,16 +68,30 @@ var text = await client.GenerateTextAsync(new()
 ## Supported requests
 
 Use a Gemini model that supports the requested operation. The client accepts
-text input or ordered text messages. Leading system and developer messages map
-to Gemini's system instruction, and assistant messages map to the model role.
-Typed execution sends the Structly-generated JSON schema and validates the
-returned JSON locally, including constraints the provider may ignore. Usage
-metadata maps Gemini's reported token counts without computing totals:
-`promptTokenCount` to `InputTokens`, `candidatesTokenCount` to `OutputTokens`,
-`thoughtsTokenCount` to `ReasoningTokens`, `cachedContentTokenCount` to
-`CachedInputTokens`, and `totalTokenCount` to `TotalTokens`. Because Gemini
-reports `candidatesTokenCount` separately from `thoughtsTokenCount`,
-`OutputTokens` excludes `ReasoningTokens`.
+text input or ordered text messages. Leading system and developer messages are
+joined with blank lines into `system_instruction`. User and assistant messages
+map to `user_input` and `model_output` steps in `input`, so the client sends the
+full history on every call. Typed execution sends the Structly-generated JSON
+schema in `response_format.schema` and validates the returned JSON locally,
+including constraints the provider may ignore.
+
+Every request sets `store: false`. Interactions stores requests and responses by
+default, with retention of up to 55 days on the paid tier; the client does not
+continue stored interactions, so it opts out. Applications that need
+provider-stored history must call the API directly.
+
+The response `status` determines the result. `completed` with nonblank text
+succeeds, `incomplete` returns `IncompleteOutput`, and `failed` returns
+`ProviderRejected`. Other statuses, steps other than `model_output` and
+`thought`, and non-text content return `InvalidResponse`. Interactions does not
+document a finish reason or safety block signal, so this client does not report
+`Refused`; a blocked request surfaces as an HTTP error or a `failed` interaction.
+Provider error messages are not copied into results.
+
+Usage metadata maps reported token counts without computing totals:
+`total_input_tokens` to `InputTokens`, `total_output_tokens` to `OutputTokens`,
+`total_thought_tokens` to `ReasoningTokens`, `total_cached_tokens` to
+`CachedInputTokens`, and `total_tokens` to `TotalTokens`.
 
 Non-text message parts return `InvalidRequest`. The client implements
 `IStructuredClient` and `ITextClient`.
@@ -96,27 +112,28 @@ var summary = result.Metadata.ReasoningSummary;
 ```
 
 `DisplayAsync` is an application callback. `ReasoningEffort` maps to
-`generationConfig.thinkingConfig.thinkingLevel` as `low`, `medium` or `high`, on
-requests and named profiles. Use a model that accepts thinking levels, such as a
-Gemini 3 model; models that only accept a thinking token budget reject the
-request. The client does not translate effort into token budgets.
+`generation_config.thinking_level` as `low`, `medium` or `high`, on requests and
+named profiles. Model support for each level is provider-specific.
 
-`IncludeReasoningSummary` sets `thinkingConfig.includeThoughts`. Gemini returns
-[thought summaries](https://ai.google.dev/gemini-api/docs/thinking#summaries) as
-parts marked `thought`. Each thought part in a buffered response becomes one
-summary entry, and entries are joined with newlines in
-`Metadata.ReasoningSummary`. When summaries are not requested, thought parts are
-excluded from output, metadata and progress.
+`IncludeReasoningSummary` sets `generation_config.thinking_summaries` to `auto`.
+Gemini returns thought summaries in `thought` steps. Each thought step becomes
+one summary entry, and entries are joined with newlines in
+`Metadata.ReasoningSummary`. When summaries are not requested, thought steps are
+excluded from output, metadata and progress. Thought signatures are ignored.
 
-`Stream=true` calls `streamGenerateContent?alt=sse`. Progress reports `Started`,
-then `ReasoningSummaryDelta` and `OutputTextDelta` fragments with `OutputIndex`
-0, then `Completed` after output validation. Contiguous thought fragments form
-one summary entry, and output text ends it; `SummaryIndex` identifies the entry.
-The stream must deliver a candidate finish reason before it closes. Content after
-the finish reason, error frames and unsupported parts return `InvalidResponse`.
-Usage is read from the latest chunk that reports it. Streaming rejects
-`CaptureRawResponse` because the protocol supplies chunks rather than one final
-envelope.
+`Stream=true` sets `stream: true` on the same endpoint. The client reads
+`interaction.created`, `step.start`, `step.delta`, `step.stop`,
+`interaction.status_update` and `interaction.completed` events, and ignores
+unknown event types and a trailing `[DONE]` frame. Progress reports `Started`,
+then `ReasoningSummaryDelta` and `OutputTextDelta` fragments, then `Completed`
+after output validation. `OutputIndex` is the step index and `SummaryIndex`
+identifies the summary entry. The stream must deliver `interaction.completed`
+before it closes. `error` events, deltas for unknown steps and unsupported step or
+delta types return `InvalidResponse`. Usage is read from the latest event that
+reports it. Streaming rejects `CaptureRawResponse` because the protocol supplies
+events rather than one final envelope.
 
 `GeminiOptions.InactivityTimeout` applies only to streaming; per-call settings
 override it. `MaxResponseBytes` limits all SSE bytes in a streamed response.
+`BaseAddress` defaults to `https://generativelanguage.googleapis.com/v1/`; set it
+to the `v1beta/` directory to use the beta API.

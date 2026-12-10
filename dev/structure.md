@@ -80,7 +80,7 @@ provider operations and persistence contracts. Provider registration and options
 the project root. Tests mirror these features under `Mistral/` with a shared offline
 fixture in `Support/`.
 
-`Structly.AI.Gemini` depends only on core. `Responses/` builds GenerateContent
-payloads, reads candidate text, thought summaries, finish reasons and usage, and parses
-SSE chunks from `streamGenerateContent`. The project root
+`Structly.AI.Gemini` depends only on core. `Responses/` builds Interactions
+payloads, reads output and thought steps, status and usage, and parses Interactions
+SSE events. The project root
 contains the client, configuration and optional hosting registration.

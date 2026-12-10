@@ -86,9 +86,9 @@ credentials or HTTP when it cannot honor the contract:
 
 | Setting | OpenAI | Mistral | Gemini |
 | --- | --- | --- | --- |
-| `ReasoningEffort` | `reasoning.effort` | `reasoning_effort` | `thinkingConfig.thinkingLevel` |
-| `IncludeReasoningSummary` | `reasoning.summary=auto` | Rejected; thinking chunks are raw traces | `thinkingConfig.includeThoughts` |
-| `Stream` | Responses SSE | Chat and conversation SSE | `streamGenerateContent?alt=sse` |
+| `ReasoningEffort` | `reasoning.effort` | `reasoning_effort` | `generation_config.thinking_level` |
+| `IncludeReasoningSummary` | `reasoning.summary=auto` | Rejected; thinking chunks are raw traces | `generation_config.thinking_summaries=auto` |
+| `Stream` | Responses SSE | Chat and conversation SSE | Interactions SSE (`stream: true`) |
 
 Model support for each value is provider-specific. A model that does not accept a mapped
 setting fails with the provider's error classification.

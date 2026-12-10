@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Structly.AI.Gemini;
 
-/// <summary>Executes text and structured output requests against the Gemini Developer API.</summary>
+/// <summary>Executes text and structured output requests against the Gemini Developer API Interactions endpoint.</summary>
 public sealed partial class GeminiClient : IStructuredClient, ITextClient
 {
     readonly HttpClient _http;
@@ -118,12 +118,10 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
 
                     var selection = ProviderSettings.SelectModel(request.ModelSelection ?? taskModel ?? _defaultModel, _profiles);
                     var model = ModelId(selection);
-                    endpoint = new Uri(_baseAddress, request.Stream
-                        ? $"models/{model}:streamGenerateContent?alt=sse"
-                        : $"models/{model}:generateContent");
+                    endpoint = new Uri(_baseAddress, "interactions");
                     execution.Metadata = execution.Metadata with { RequestedModel = selection.ModelId };
                     output = bind?.Invoke();
-                    payload = CreatePayload(request, selection.ReasoningEffort, effectiveInstructions, output);
+                    payload = CreatePayload(request, model, selection.ReasoningEffort, effectiveInstructions, output);
                 }
                 catch(StructuredSchemaException exception)
                 {

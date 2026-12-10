@@ -59,7 +59,7 @@ public sealed class ResponseEnvelopeTests
 
         var geminiRequest = JsonSerializer.Serialize(new
         {
-            generationConfig = new { responseMimeType = "application/json", responseJsonSchema = task.CreateSchema() },
+            response_format = new { type = "text", mime_type = "application/json", schema = task.CreateSchema() },
         });
         Assert.Equal("gemini", ResponseEnvelopes.CompleteFromRequest(geminiRequest, "{\"value\":\"gemini\"}").GetProperty("value").GetString());
     }
