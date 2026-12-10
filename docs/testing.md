@@ -1,6 +1,6 @@
 # Offline testing
 
-Install `Structly.AI.Testing --version 0.13.0` alongside the matching core package and
+Install `Structly.AI.Testing --version 0.14.0` alongside the matching core package and
 the provider package under test. It depends only on `Structly.AI`, targets .NET 10, and
 has no test-framework dependency.
 
