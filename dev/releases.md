@@ -22,8 +22,9 @@ GitHub Release creation uses `GITHUB_TOKEN`; no long-lived publishing token is n
 
 4. Check the release workflow. It verifies that the tag belongs to `main`, runs tests,
    builds and validates all packages, creates the GitHub Release, attaches packages and
-   debug symbols, and publishes the packages to nuget.org. It then installs the
-   core package from that feed in a fresh test application and runs it.
+   debug symbols, and publishes the packages to nuget.org. A separate `verify` job then
+   waits until nuget.org serves every package, installs them from that feed in a fresh
+   test application and runs it.
 5. Confirm that the release files download and that your applications can install
    `Structly.AI`, `Structly.AI.OpenAI`, `Structly.AI.Hosting`, `Structly.AI.Mistral`,
    `Structly.AI.Gemini` and `Structly.AI.Testing` from nuget.org.
@@ -83,8 +84,11 @@ its release files from the rewritten tag.
 
 If release files upload but package publication fails, check the NuGet login username,
 `id-token: write`, the trusted publishing policy and its package scopes, then retry.
-If publication succeeds but the test application cannot restore, allow time for nuget.org
-indexing before retrying. The workflow makes 30 restore attempts, waiting 20 seconds between attempts.
+The `verify` job checks each package's `.nuspec` URL on the nuget.org flat container, which
+is the endpoint that restore reads. It checks again after 30 seconds, increases the wait by half
+after each check up to 5 minutes, and fails after 45 minutes. It restores the test application
+once after all packages are available. If `verify` fails after `publish` succeeded, the packages
+are already public; use **Re-run failed jobs** to repeat only the verification.
 Check symbol downloads separately from package restore.
 
 See [installation](../docs/installation.md) for package and symbol setup.
