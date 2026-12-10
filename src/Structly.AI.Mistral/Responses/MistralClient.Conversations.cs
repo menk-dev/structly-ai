@@ -26,6 +26,21 @@ public sealed partial class MistralClient
         return new(output, configuration, backend);
     }
 
+    /// <summary>Creates a free-text conversation using Mistral's beta stored conversation API, without resolving credentials or sending HTTP.</summary>
+    public TextConversation CreateTextConversation(ConversationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var backend = new MistralConversationBackend(this, null, new());
+        var configuration = backend.Resolve(new()
+        {
+            Instructions = options.Instructions!,
+            ModelSelection = options.ModelSelection ?? _defaultModel
+                ?? throw new ArgumentException("Conversation requires instructions and a model; reasoning summaries are unsupported."),
+            IncludeReasoningSummary = options.IncludeReasoningSummary,
+        });
+        return new(configuration, backend);
+    }
+
     sealed class MistralConversationBackend(MistralClient client, Func<CancellationToken, ValueTask<string?>>? credentials, TaskExecutionDefaults defaults) : ConversationBackend
     {
         List<JsonElement> _history = [];
@@ -41,7 +56,15 @@ public sealed partial class MistralClient
 
         public override ConversationBackend Branch() => new MistralConversationBackend(client, credentials, defaults) { _history = new(_history), _position = _position };
 
-        public override async Task<StructuredResult<T>> Execute<T>(BoundOutput<T> output, ConversationConfiguration configuration,
+        public override Task<StructuredResult<T>> Execute<T>(BoundOutput<T> output, ConversationConfiguration configuration,
+            ConversationRequest request, CancellationToken cancellationToken)
+            => Turn(output, configuration, request, cancellationToken);
+
+        public override Task<StructuredResult<string>> ExecuteText(ConversationConfiguration configuration, ConversationRequest request,
+            CancellationToken cancellationToken)
+            => Turn<string>(null, configuration, request, cancellationToken);
+
+        async Task<StructuredResult<T>> Turn<T>(BoundOutput<T>? output, ConversationConfiguration configuration,
             ConversationRequest request, CancellationToken cancellationToken)
         {
             var controls = defaults.Apply(new StructuredRequest

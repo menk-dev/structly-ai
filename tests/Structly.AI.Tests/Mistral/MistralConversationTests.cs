@@ -148,4 +148,26 @@ public sealed class MistralConversationTests
 
         Assert.Empty(handler.Uris);
     }
+
+    [Fact]
+    public async Task Text_turns_omit_response_format_and_continue_into_typed_output()
+    {
+        var calls = 0;
+        using var handler = new Handler(_ => Handler.Response((++calls == 1 ? _envelope.Replace("{\\\"value\\\":\\\"answer\\\"}", "Hello") : _envelope)
+            .Replace("\"entry\",\"model\"", "\"entry" + calls + "\",\"model\"")));
+        using var http = new HttpClient(handler);
+        var conversation = new MistralClient(http, Options()).CreateTextConversation(new() { Instructions = "Chat" });
+        var first = await conversation.ExecuteAsync(new() { Input = "hi" }, TestContext.Current.CancellationToken);
+        Assert.Equal("Hello", first.EnsureSuccess());
+        var typed = conversation.ChangeOutput(StructuredTask.Create<Answer>("Extract").BindOutput());
+        Assert.Equal("answer", (await typed.ExecuteAsync(new() { Input = "extract" }, TestContext.Current.CancellationToken)).EnsureSuccess().Value);
+        using var firstPayload = JsonDocument.Parse(handler.Payloads[0]);
+        Assert.Equal("Chat", firstPayload.RootElement.GetProperty("instructions").GetString());
+        Assert.False(firstPayload.RootElement.GetProperty("completion_args").TryGetProperty("response_format", out _));
+        using var typedPayload = JsonDocument.Parse(handler.Payloads[1]);
+        Assert.Equal("/v1/conversations/conversation/restart", handler.Uris[1].AbsolutePath);
+        Assert.Equal("entry1", typedPayload.RootElement.GetProperty("from_entry_id").GetString());
+        Assert.Equal("json_schema", typedPayload.RootElement.GetProperty("completion_args").GetProperty("response_format").GetProperty("type").GetString());
+        Assert.Throws<ArgumentException>(() => new MistralClient(http, Options()).CreateTextConversation(new()));
+    }
 }

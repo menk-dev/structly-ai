@@ -27,6 +27,8 @@ static class ConsumerValidation
             if(image.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
             var conversation = await client.CreateConversation(task).ExecuteAsync(new() { Input = "input" });
             if(conversation.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
+            var chat = await client.CreateTextConversation(new() { Instructions = "Chat" }).ExecuteAsync(new() { Input = "input" });
+            if(chat.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
             var batch = client.PrepareResponseBatch(task, [new ResponseBatchItem("item", new() { Input = "input" })]);
             if(BatchManifest.FromJson(batch.Manifest.ToJson()).Endpoint != "/v1/chat/completions") throw new Exception();
             Console.WriteLine("Independent consumer passed.");

@@ -41,6 +41,28 @@ remain available. The library does not retry or restart unavailable provider his
 Mistral conversations also retain provider state through its beta Conversations API.
 See [Mistral conversations](mistral.md#conversations) for continuation and configuration changes.
 
+## Free-text conversations
+
+Create a conversation without an output schema when turns should return plain text:
+
+```csharp
+var chat = client.CreateTextConversation(new() { Instructions = "Answer support questions." });
+var reply = await chat.ExecuteAsync(new() { Input = "How do I reset my password?" });
+Console.WriteLine(reply.EnsureSuccess());
+```
+
+`CreateTextConversation` requires nonblank `Instructions` in `ConversationOptions`. The
+model selection falls back to the client default model, and credentials come from the
+request or the client because there is no task. Successful turns return the generated
+text as `StructuredResult<string>`. Storage, continuation, failure handling and message
+role rules are the same as for typed conversations.
+
+A text conversation and a typed conversation can branch into each other at the current
+position. `textConversation.ChangeOutput(output)` returns a `StructuredConversation<T>`,
+and `typedConversation.ChangeToText()` returns a `TextConversation`. Both preserve
+configuration and the original credential fallback. Use this to extract structured data
+from a free-text exchange without resending the history.
+
 ## Branch with different output settings
 
 The following branches use application-defined `updatedVocabularies` and `planTask`:
