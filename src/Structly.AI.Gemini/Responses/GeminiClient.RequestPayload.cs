@@ -2,25 +2,28 @@ namespace Structly.AI.Gemini;
 
 public sealed partial class GeminiClient
 {
-    static Dictionary<string, object> CreatePayload<T>(StructuredRequest request, string? instructions, BoundOutput<T>? output)
+    // Interactions stores requests and responses unless store=false. Single calls do not continue a stored
+    // interaction, so the client always opts out of server-side storage.
+    static Dictionary<string, object> CreatePayload<T>(StructuredRequest request, string model, ReasoningEffort? effort,
+        string? instructions, BoundOutput<T>? output)
     {
         if((request.Input is null) == (request.Messages is null))
             throw new ArgumentException("Select text input or messages.");
 
-        var contents = new List<object>();
-        var systemParts = new List<object>();
+        var input = new List<object>();
+        var system = new List<string>();
         if(instructions is not null)
-            systemParts.Add(new { text = instructions });
+            system.Add(instructions);
 
         if(output?.Guidance is { } guidance)
-            systemParts.Add(new { text = guidance });
+            system.Add(guidance);
 
-        if(request.Input is { } input)
+        if(request.Input is { } text)
         {
-            if(String.IsNullOrWhiteSpace(input))
+            if(String.IsNullOrWhiteSpace(text))
                 throw new ArgumentException("Input must be nonblank.");
 
-            contents.Add(new { role = "user", parts = new[] { new { text = input } } });
+            input.Add(new { type = "user_input", content = new[] { new { type = "text", text } } });
         }
         else
         {
@@ -29,22 +32,26 @@ public sealed partial class GeminiClient
                 if(message?.Content is null || message.Content.Count == 0)
                     throw new ArgumentException("Messages must have content.");
 
-                var parts = new List<object>();
+                var parts = new List<string>();
                 foreach(var part in message.Content)
                 {
-                    if(part is not TextPart { CacheBreakpoint: false } text || String.IsNullOrWhiteSpace(text.Text))
+                    if(part is not TextPart { CacheBreakpoint: false } textPart || String.IsNullOrWhiteSpace(textPart.Text))
                         throw new ArgumentException("Gemini generation accepts nonblank text parts.");
 
-                    parts.Add(new { text = text.Text });
+                    parts.Add(textPart.Text);
                 }
 
                 switch(message.Role)
                 {
-                    case MessageRole.System or MessageRole.Developer when contents.Count == 0:
-                        systemParts.AddRange(parts);
+                    case MessageRole.System or MessageRole.Developer when input.Count == 0:
+                        system.AddRange(parts);
                         break;
                     case MessageRole.User or MessageRole.Assistant:
-                        contents.Add(new { role = message.Role == MessageRole.User ? "user" : "model", parts });
+                        input.Add(new
+                        {
+                            type = message.Role == MessageRole.User ? "user_input" : "model_output",
+                            content = parts.Select(x => new { type = "text", text = x }).ToArray(),
+                        });
                         break;
                     default:
                         throw new ArgumentException("System and developer messages must precede conversation turns.");
@@ -52,25 +59,31 @@ public sealed partial class GeminiClient
             }
         }
 
-        if(contents.Count == 0)
+        if(input.Count == 0)
             throw new ArgumentException("Provide at least one conversation turn.");
 
-        var payload = new Dictionary<string, object> { ["contents"] = contents };
-        if(systemParts.Count != 0)
-            payload["systemInstruction"] = new { parts = systemParts };
+        var payload = new Dictionary<string, object> { ["model"] = model, ["input"] = input, ["store"] = false };
+        if(system.Count != 0)
+            payload["system_instruction"] = String.Join("\n\n", system);
+
+        if(request.Stream)
+            payload["stream"] = true;
 
         var generationConfig = new Dictionary<string, object>();
         if(request.MaxOutputTokens is { } maxTokens)
-            generationConfig["maxOutputTokens"] = maxTokens;
+            generationConfig["max_output_tokens"] = maxTokens;
 
-        if(output is not null)
-        {
-            generationConfig["responseMimeType"] = "application/json";
-            generationConfig["responseJsonSchema"] = output.CreateSchema();
-        }
+        if(effort is { } level)
+            generationConfig["thinking_level"] = level.ToString().ToLowerInvariant();
+
+        if(request.IncludeReasoningSummary)
+            generationConfig["thinking_summaries"] = "auto";
 
         if(generationConfig.Count != 0)
-            payload["generationConfig"] = generationConfig;
+            payload["generation_config"] = generationConfig;
+
+        if(output is not null)
+            payload["response_format"] = new { type = "text", mime_type = "application/json", schema = output.CreateSchema() };
 
         return payload;
     }

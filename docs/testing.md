@@ -65,7 +65,7 @@ See the runnable [consumer](../examples/Structly.AI.Consumer/Program.cs).
 When payload types are private or vocabularies change per request, complete output from
 the transmitted schema in the actual provider request (`text.format.schema` for OpenAI
 Responses, `response_format.json_schema.schema` for Chat Completions / Mistral, or
-`generationConfig.responseJsonSchema` for Gemini), or pass a detached schema directly to
+`response_format.schema` for Gemini Interactions), or pass a detached schema directly to
 `ResponseEnvelopes.CompleteFromSchema`:
 
 ```csharp

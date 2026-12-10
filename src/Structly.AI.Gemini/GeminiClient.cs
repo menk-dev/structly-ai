@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Structly.AI.Gemini;
 
-/// <summary>Executes text and structured output requests against the Gemini Developer API.</summary>
+/// <summary>Executes text and structured output requests against the Gemini Developer API Interactions endpoint.</summary>
 public sealed partial class GeminiClient : IStructuredClient, ITextClient
 {
     readonly HttpClient _http;
@@ -14,6 +14,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
     readonly ModelSelection? _defaultModel;
     readonly Dictionary<string, ModelSelection> _profiles;
     readonly TimeSpan _totalTimeout;
+    readonly TimeSpan? _inactivityTimeout;
     readonly TimeProvider _clock;
     readonly int _maxResponseBytes;
     readonly Func<CancellationToken, ValueTask<string?>>? _credentials;
@@ -26,12 +27,12 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.Profiles);
-        ProviderSettings.ValidateTransport(options.BaseAddress, options.TimeProvider, options.TotalTimeout, null,
+        ProviderSettings.ValidateTransport(options.BaseAddress, options.TimeProvider, options.TotalTimeout, options.InactivityTimeout,
             options.MaxResponseBytes, options.MaxResponseBytes);
         if(options.BaseAddress.Scheme != Uri.UriSchemeHttps)
             throw new ArgumentException("Gemini requires an HTTPS API directory.", nameof(options));
 
-        _profiles = ProviderSettings.SnapshotProfiles(options.Profiles, allowReasoning: false);
+        _profiles = ProviderSettings.SnapshotProfiles(options.Profiles, allowReasoning: true);
         foreach(var profile in _profiles.Values)
             _ = ModelId(profile);
 
@@ -42,6 +43,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         _http = httpClient;
         _baseAddress = options.BaseAddress;
         _totalTimeout = options.TotalTimeout;
+        _inactivityTimeout = options.InactivityTimeout;
         _clock = options.TimeProvider;
         _maxResponseBytes = options.MaxResponseBytes;
         _credentials = ProviderSettings.ResolveCredentialResolver(options.CredentialResolver, options.ApiKey, options.UseEnvironmentApiKey, "GEMINI_API_KEY");
@@ -101,8 +103,9 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                 Dictionary<string, object> payload;
                 try
                 {
-                    if(request.GetType() != typeof(StructuredRequest) || request.Stream || request.Progress is not null ||
-                        request.InactivityTimeout is not null || request.IncludeReasoningSummary ||
+                    if(request.GetType() != typeof(StructuredRequest) ||
+                        request.InactivityTimeout is { } inactivity && (!request.Stream || inactivity <= TimeSpan.Zero) ||
+                        request.Progress is not null && !request.Stream || request.CaptureRawResponse && request.Stream ||
                         request.TotalTimeout is { } timeout && !ProviderExecution.ValidTimeout(timeout) ||
                         request.MaxOutputTokens is <= 0 ||
                         (bind is null || isBound) && (request.OutputSpecification is not null || request.Vocabularies is not null) ||
@@ -115,10 +118,10 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
 
                     var selection = ProviderSettings.SelectModel(request.ModelSelection ?? taskModel ?? _defaultModel, _profiles);
                     var model = ModelId(selection);
-                    endpoint = new Uri(_baseAddress, $"models/{model}:generateContent");
+                    endpoint = new Uri(_baseAddress, "interactions");
                     execution.Metadata = execution.Metadata with { RequestedModel = selection.ModelId };
                     output = bind?.Invoke();
-                    payload = CreatePayload(request, effectiveInstructions, output);
+                    payload = CreatePayload(request, model, selection.ReasoningEffort, effectiveInstructions, output);
                 }
                 catch(StructuredSchemaException exception)
                 {
@@ -157,6 +160,9 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                     status: response.StatusCode, retryAfter: ProviderTransport.GetRetryAfter(response, _clock));
             }
 
+            if(request.Stream)
+                return await ReadStream(response, request, output, execution).ConfigureAwait(false);
+
             using var document = await ProviderTransport.ReadJsonDocumentAsync(response, _maxResponseBytes, execution).ConfigureAwait(false);
             execution.CheckCancellation();
             return ReadResponse(document.RootElement, request, output, execution);
@@ -177,9 +183,9 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         if(id.StartsWith("models/", StringComparison.Ordinal))
             id = id["models/".Length..];
 
-        if(selection.ReasoningEffort is not null || id.Length == 0 || !Char.IsAsciiLetterOrDigit(id[0]) ||
+        if(id.Length == 0 || !Char.IsAsciiLetterOrDigit(id[0]) ||
             id.Any(c => !Char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
-            throw new ArgumentException("Select a Gemini model ID without reasoning effort.");
+            throw new ArgumentException("Select a valid Gemini model ID.");
 
         return id;
     }

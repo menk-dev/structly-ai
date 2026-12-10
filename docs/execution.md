@@ -75,10 +75,23 @@ var result = await client.ExecuteAsync(task, request, cancellationToken);
 
 `DisplayProgressAsync` and `RecordUsageAsync` are application callbacks. Progress arrives
 in order: `Started`, then `OutputTextDelta` or `ReasoningSummaryDelta`, then `Completed`
-after output validation. `IncludeReasoningSummary` requests `reasoning.summary=auto` and
-works with or without streaming. Check that the model supports it. `OutputIndex` and `SummaryIndex`
-identify summary parts. Raw reasoning events are ignored. Progress text and summaries may
-contain sensitive data and have not passed final output validation.
+after output validation. `IncludeReasoningSummary` works with or without streaming.
+Check that the model supports it. `OutputIndex` and `SummaryIndex` identify summary parts.
+Raw reasoning events are ignored. Progress text and summaries may contain sensitive data
+and have not passed final output validation.
+
+`ModelSelection.ReasoningEffort`, `IncludeReasoningSummary` and `Stream` are shared request
+settings. Each provider maps them to its own API or returns `InvalidRequest` before
+credentials or HTTP when it cannot honor the contract:
+
+| Setting | OpenAI | Mistral | Gemini |
+| --- | --- | --- | --- |
+| `ReasoningEffort` | `reasoning.effort` | `reasoning_effort` | `generation_config.thinking_level` |
+| `IncludeReasoningSummary` | `reasoning.summary=auto` | Rejected; thinking chunks are raw traces | `generation_config.thinking_summaries=auto` |
+| `Stream` | Responses SSE | Chat and conversation SSE | Interactions SSE (`stream: true`) |
+
+Model support for each value is provider-specific. A model that does not accept a mapped
+setting fails with the provider's error classification.
 
 When `IncludeReasoningSummary=true`, `result.Metadata.ReasoningSummary` contains summary
 text from the final response in both modes. Summary parts across reasoning items are joined
