@@ -173,4 +173,50 @@ public sealed class ConversationTests
 
         Assert.Equal(0, handler.Calls);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TextTurnsContinueAndSwitchOutput(bool stream)
+    {
+        var payloads = new List<JsonElement>();
+        using var handler = new Handler(async message =>
+        {
+            payloads.Add(JsonDocument.Parse(await message.Content!.ReadAsStringAsync()).RootElement.Clone());
+            var text = payloads.Count == 3 ? "{\"code\":\"AB\"}" : "Hello";
+            return Response(Envelope(text).Replace("\"current\"", "\"id" + payloads.Count + "\""), stream);
+        });
+        using var http = new HttpClient(handler);
+        var conversation = Client(http).CreateTextConversation(new() { Instructions = "Chat" });
+        var request = new ConversationRequest { Input = "hi", Stream = stream };
+        var first = await conversation.ExecuteAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal("Hello", first.EnsureSuccess());
+        Assert.True((await conversation.ExecuteAsync(request, TestContext.Current.CancellationToken)).IsSuccess);
+        var typed = conversation.ChangeOutput(Contract<Patterned>().BindOutput());
+        Assert.Equal("AB", (await typed.ExecuteAsync(request, TestContext.Current.CancellationToken)).EnsureSuccess().Code);
+        Assert.True((await typed.ChangeToText().ExecuteAsync(request, TestContext.Current.CancellationToken)).IsSuccess);
+        Assert.False(payloads[0].TryGetProperty("previous_response_id", out _));
+        Assert.Equal("id1", payloads[1].GetProperty("previous_response_id").GetString());
+        Assert.Equal("id2", payloads[2].GetProperty("previous_response_id").GetString());
+        Assert.Equal("id3", payloads[3].GetProperty("previous_response_id").GetString());
+        Assert.Equal("Chat", payloads[2].GetProperty("instructions").GetString());
+        Assert.False(payloads[0].TryGetProperty("text", out _));
+        Assert.True(payloads[2].GetProperty("text").TryGetProperty("format", out _));
+        Assert.False(payloads[3].TryGetProperty("text", out _));
+        Assert.All(payloads, payload => Assert.True(payload.GetProperty("store").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task TextConversationValidatesConfigurationAndUserRoles()
+    {
+        using var handler = new Handler(_ => throw new InvalidOperationException());
+        using var http = new HttpClient(handler);
+        var client = Client(http);
+        Assert.Throws<ArgumentException>(() => client.CreateTextConversation(new()));
+        Assert.Throws<ArgumentException>(() => client.CreateTextConversation(new() { Instructions = " " }));
+        var conversation = client.CreateTextConversation(new() { Instructions = "Chat" });
+        var result = await conversation.ExecuteAsync(new() { Messages = [new(MessageRole.Assistant, [new TextPart("hi")])] }, TestContext.Current.CancellationToken);
+        Assert.Equal(StructuredErrorKind.InvalidRequest, result.Error!.Kind);
+        Assert.Equal(0, handler.Calls);
+    }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add free-text conversations: `IConversationClient.CreateTextConversation` returns a `TextConversation` whose turns return `StructuredResult<string>`. Implemented by the OpenAI and Mistral clients with the same provider storage and continuation as typed conversations.
+- Add `TextConversation.ChangeOutput` and `StructuredConversation<T>.ChangeToText` to branch between free-text and typed turns at the current position.
+- **Breaking:** add `CreateTextConversation` to `IConversationClient` and the abstract `ExecuteText` method to `ConversationBackend`. Custom implementations must implement both.
+
 ## 0.14.0
 
 - **Breaking:** `Structly.AI.Gemini` now uses the generally available Interactions API (`POST /v1/interactions`) instead of `generateContent`. `GeminiOptions.BaseAddress` defaults to `https://generativelanguage.googleapis.com/v1/`. Every request sets `store: false`, so Gemini does not keep requests or responses.

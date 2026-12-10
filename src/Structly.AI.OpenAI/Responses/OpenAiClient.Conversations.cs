@@ -1,3 +1,5 @@
+using Structly.AI.Providers;
+
 namespace Structly.AI.OpenAI;
 
 public sealed partial class OpenAiClient
@@ -24,6 +26,21 @@ public sealed partial class OpenAiClient
         return new(output, configuration, backend);
     }
 
+    /// <summary>Creates a free-text conversation that retains responses at OpenAI, without resolving credentials or sending HTTP.</summary>
+    public TextConversation CreateTextConversation(ConversationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var backend = new OpenAiConversationBackend(this, null, new());
+        var configuration = backend.Resolve(new()
+        {
+            Instructions = options.Instructions!,
+            ModelSelection = options.ModelSelection ?? _options.DefaultModel
+                ?? throw new ArgumentException("Conversation instructions and model selection are required."),
+            IncludeReasoningSummary = options.IncludeReasoningSummary,
+        });
+        return new(configuration, backend);
+    }
+
     sealed class OpenAiConversationBackend(OpenAiClient client, Func<CancellationToken, ValueTask<string?>>? credentials, TaskExecutionDefaults defaults) : ConversationBackend
     {
         string? _previousResponseId;
@@ -38,8 +55,18 @@ public sealed partial class OpenAiClient
 
         public override ConversationBackend Branch() => new OpenAiConversationBackend(client, credentials, defaults) { _previousResponseId = _previousResponseId };
 
-        public override async Task<StructuredResult<T>> Execute<T>(BoundOutput<T> output, ConversationConfiguration configuration,
+        public override Task<StructuredResult<T>> Execute<T>(BoundOutput<T> output, ConversationConfiguration configuration,
             ConversationRequest request, CancellationToken cancellationToken)
+            => Turn(configuration, request, "Structured", (advanced, execution) => client.ExecuteCore(output.Task, advanced, execution, output),
+                output.SchemaName, cancellationToken);
+
+        public override Task<StructuredResult<string>> ExecuteText(ConversationConfiguration configuration, ConversationRequest request,
+            CancellationToken cancellationToken)
+            => Turn(configuration, request, "Text", (advanced, execution) => client.TextCore(new() { Request = advanced }, execution),
+                null, cancellationToken);
+
+        async Task<StructuredResult<T>> Turn<T>(ConversationConfiguration configuration, ConversationRequest request, string operation,
+            Func<OpenAiRequest, ProviderExecution, Task<StructuredResult<T>>> core, string? schemaName, CancellationToken cancellationToken)
         {
             var messages = request.Messages?.Select(message => message is null ? null! : message with { Content = message.Content?.ToArray()! }).ToArray();
             var advanced = new OpenAiRequest
@@ -60,14 +87,14 @@ public sealed partial class OpenAiClient
                 OpenAi = new() { Store = true, PreviousResponseId = _previousResponseId },
             };
             advanced = (OpenAiRequest)defaults.Apply(advanced);
-            var result = await client.RunOperation(advanced, "Structured", execution =>
+            var result = await client.RunOperation(advanced, operation, execution =>
             {
                 if(messages is not null && messages.Any(message => message is null || message.Role != MessageRole.User ||
                     message.Content is null || message.Content.Any(part => part is null || part.CacheBreakpoint)))
                     return Task.FromResult(InvalidOptions<T>(execution));
 
-                return client.ExecuteCore(output.Task, advanced, execution, output);
-            }, cancellationToken, output.SchemaName).ConfigureAwait(false);
+                return core(advanced, execution);
+            }, cancellationToken, schemaName).ConfigureAwait(false);
             if(result.IsSuccess)
                 _previousResponseId = result.Metadata.ResponseId;
 

@@ -54,6 +54,20 @@ public sealed class StructuredConversation<T>
         }
     }
 
+    /// <summary>Creates an independent free-text branch at the current position, preserving configuration and credentials.</summary>
+    public TextConversation ChangeToText()
+    {
+        Enter();
+        try
+        {
+            return new(Configuration, _backend.Branch());
+        }
+        finally
+        {
+            Volatile.Write(ref _active, 0);
+        }
+    }
+
     /// <summary>Creates an independent branch with explicitly resolved replacement configuration.</summary>
     public StructuredConversation<T> ChangeConfiguration(ConversationConfiguration configuration)
     {

@@ -9,10 +9,11 @@ public sealed partial class MistralClient
 {
     sealed record StoredPosition(string ConversationId, string EntryId, string Configuration);
 
-    Task<StructuredResult<T>> RunStored<T>(BoundOutput<T> output, StructuredRequest request,
+    // A null output requests free text; T is then string.
+    Task<StructuredResult<T>> RunStored<T>(BoundOutput<T>? output, StructuredRequest request,
         Func<CancellationToken, ValueTask<string?>>? credentials, IReadOnlyList<JsonElement> history, StoredPosition? position,
         Action<StoredPosition, JsonElement> retain, CancellationToken caller)
-        => RunOperation(request, "Structured", async execution =>
+        => RunOperation(request, output is null ? "Text" : "Structured", async execution =>
         {
             if(request.Messages?.Any(x => x is null || x.Role != MessageRole.User) == true)
                 throw new ArgumentException("Conversation turns require user messages.");
@@ -20,10 +21,13 @@ public sealed partial class MistralClient
             var model = SelectModel(request.ModelSelection!);
             execution.Metadata = execution.Metadata with { RequestedModel = model.ModelId };
             var chat = ChatPayload(request, model, request.Instructions, output);
-            var instructions = String.Join("\n\n", new[] { request.Instructions, output.Guidance }.Where(x => x is not null));
+            var instructions = String.Join("\n\n", new[] { request.Instructions, output?.Guidance }.Where(x => x is not null));
             var configuration = JsonSerializer.Serialize(new { model = model.ModelId, instructions });
             var inputs = Messages(request).Select(x => ConversationEntry(JsonSerializer.SerializeToElement(x))).ToList();
-            var arguments = new Dictionary<string, object?> { ["response_format"] = chat["response_format"] };
+            var arguments = new Dictionary<string, object?>();
+            if(chat.TryGetValue("response_format", out var format))
+                arguments["response_format"] = format;
+
             if(chat.TryGetValue("max_tokens", out var maximum))
                 arguments["max_tokens"] = maximum;
 
@@ -71,7 +75,8 @@ public sealed partial class MistralClient
 
                 execution.Metadata = execution.Metadata with { ResponseId = StringValue(entry, "id"), ResolvedModel = StringValue(entry, "model") };
                 var text = ReadContent(entry.GetProperty("content"));
-                var result = String.IsNullOrWhiteSpace(text) ? Failure<T>(execution, StructuredErrorKind.InvalidResponse) : output.ReadOutput(text, execution.Metadata);
+                var result = String.IsNullOrWhiteSpace(text) ? Failure<T>(execution, StructuredErrorKind.InvalidResponse)
+                    : output is null ? StructuredResult<T>.Success((T)(object)text, execution.Metadata) : output.ReadOutput(text, execution.Metadata);
                 if(request.Stream)
                     await execution.Progress(new() { Kind = StructuredProgressKind.Completed, ResponseId = execution.Metadata.ResponseId, ModelId = execution.Metadata.ResolvedModel }).ConfigureAwait(false);
 
@@ -80,7 +85,7 @@ public sealed partial class MistralClient
 
                 return result;
             }).ConfigureAwait(false);
-        }, caller, output.SchemaName);
+        }, caller, output?.SchemaName);
 
     static JsonElement ConversationEntry(JsonElement message)
     {
