@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Structly.AI.Gemini;
 
 /// <summary>Executes text and structured output requests against the Gemini Developer API Interactions endpoint.</summary>
-public sealed partial class GeminiClient : IStructuredClient, ITextClient
+public sealed partial class GeminiClient : IStructuredClient, ITextClient, IConversationClient
 {
     readonly HttpClient _http;
     readonly Uri _baseAddress;
@@ -63,7 +63,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         request = task.ExecutionDefaults.Apply(request);
         return Run(request, task.ModelSelection, task.CredentialResolver, task.SchemaName, task.Instructions,
             () => task.BindOutput(new() { Vocabularies = request.Vocabularies, OutputSpecification = request.OutputSpecification }),
-            isBound: false, cancellationToken);
+            isBound: false, null, cancellationToken);
     }
 
     /// <summary>Executes pre-bound output settings with text input.</summary>
@@ -79,7 +79,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         var task = output.Task;
         request = task.ExecutionDefaults.Apply(request);
         return Run(request, task.ModelSelection, task.CredentialResolver, output.SchemaName, task.Instructions,
-            () => output, isBound: true, cancellationToken);
+            () => output, isBound: true, null, cancellationToken);
     }
 
     /// <summary>Generates free text using the same execution controls as typed output.</summary>
@@ -87,12 +87,12 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Request);
-        return Run<string>(request.Request, null, null, null, request.Instructions, null, isBound: false, cancellationToken);
+        return Run<string>(request.Request, null, null, null, request.Instructions, null, isBound: false, null, cancellationToken);
     }
 
     Task<StructuredResult<T>> Run<T>(StructuredRequest request, ModelSelection? taskModel,
         Func<CancellationToken, ValueTask<string?>>? taskCredentials, string? schemaName, string? instructions,
-        Func<BoundOutput<T>>? bind, bool isBound, CancellationToken cancellationToken)
+        Func<BoundOutput<T>>? bind, bool isBound, GeminiContinuation? continuation, CancellationToken cancellationToken)
         => ProviderExecution.RunAsync(GeminiOptions.SectionName, bind is null ? "Text" : "Structured", request,
             _clock, _totalTimeout, _usageObserver, async execution =>
             {
@@ -112,6 +112,9 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                         bind is null && effectiveInstructions is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
                         throw new ArgumentException("Invalid Gemini generation settings.");
 
+                    if(continuation is not null && request.Messages?.Any(message => message is null || message.Role != MessageRole.User) == true)
+                        throw new ArgumentException("Conversation turns accept only user messages.");
+
                     if(bind is not null && String.IsNullOrWhiteSpace(effectiveInstructions))
                         return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest,
                             issues: [new("$.instructions", "InstructionsRequired", "Provide nonblank instructions on the task or request.")]);
@@ -121,7 +124,7 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                     endpoint = new Uri(_baseAddress, "interactions");
                     execution.Metadata = execution.Metadata with { RequestedModel = selection.ModelId };
                     output = bind?.Invoke();
-                    payload = CreatePayload(request, model, selection.ReasoningEffort, effectiveInstructions, output);
+                    payload = CreatePayload(request, model, selection.ReasoningEffort, effectiveInstructions, output, continuation);
                 }
                 catch(StructuredSchemaException exception)
                 {
@@ -132,7 +135,10 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
                     return execution.CreateFailure<T>(StructuredErrorKind.InvalidRequest);
                 }
 
-                return await Send(endpoint, payload, request, taskCredentials, output, execution).ConfigureAwait(false);
+                var result = await Send(endpoint, payload, request, taskCredentials, output, execution).ConfigureAwait(false);
+                // A stored turn without an interaction ID cannot be continued.
+                return continuation is not null && result.IsSuccess && String.IsNullOrWhiteSpace(result.Metadata.ResponseId)
+                    ? execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse) : result;
             }, cancellationToken, schemaName);
 
     async Task<StructuredResult<T>> Send<T>(Uri endpoint, Dictionary<string, object> payload, StructuredRequest request,
@@ -175,6 +181,13 @@ public sealed partial class GeminiClient : IStructuredClient, ITextClient
         {
             return execution.CreateFailure<T>(StructuredErrorKind.InvalidResponse);
         }
+    }
+
+    ModelSelection SelectModel(ModelSelection? selection)
+    {
+        var selected = ProviderSettings.SelectModel(selection, _profiles);
+        _ = ModelId(selected);
+        return selected;
     }
 
     static string ModelId(ModelSelection selection)

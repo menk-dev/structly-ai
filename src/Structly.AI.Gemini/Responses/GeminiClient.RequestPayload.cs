@@ -2,10 +2,11 @@ namespace Structly.AI.Gemini;
 
 public sealed partial class GeminiClient
 {
-    // Interactions stores requests and responses unless store=false. Single calls do not continue a stored
-    // interaction, so the client always opts out of server-side storage.
+    // Interactions stores requests and responses unless store=false. Single calls (null continuation) opt out of
+    // server-side storage. Conversation turns store the interaction and continue the previous one when present.
+    // previous_interaction_id restores only inputs and outputs, so instructions and generation settings are sent every turn.
     static Dictionary<string, object> CreatePayload<T>(StructuredRequest request, string model, ReasoningEffort? effort,
-        string? instructions, BoundOutput<T>? output)
+        string? instructions, BoundOutput<T>? output, GeminiContinuation? continuation)
     {
         if((request.Input is null) == (request.Messages is null))
             throw new ArgumentException("Select text input or messages.");
@@ -62,7 +63,10 @@ public sealed partial class GeminiClient
         if(input.Count == 0)
             throw new ArgumentException("Provide at least one conversation turn.");
 
-        var payload = new Dictionary<string, object> { ["model"] = model, ["input"] = input, ["store"] = false };
+        var payload = new Dictionary<string, object> { ["model"] = model, ["input"] = input, ["store"] = continuation is not null };
+        if(continuation?.PreviousInteractionId is { } previous)
+            payload["previous_interaction_id"] = previous;
+
         if(system.Count != 0)
             payload["system_instruction"] = String.Join("\n\n", system);
 

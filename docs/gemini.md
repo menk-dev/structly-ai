@@ -75,10 +75,9 @@ full history on every call. Typed execution sends the Structly-generated JSON
 schema in `response_format.schema` and validates the returned JSON locally,
 including constraints the provider may ignore.
 
-Every request sets `store: false`. Interactions stores requests and responses by
-default, with retention of up to 55 days on the paid tier; the client does not
-continue stored interactions, so it opts out. Applications that need
-provider-stored history must call the API directly.
+Single calls set `store: false`. Interactions stores requests and responses by
+default, and single calls do not continue a stored interaction, so they opt out.
+Conversations store interactions; see [Conversations](#conversations).
 
 The response `status` determines the result. `completed` with nonblank text
 succeeds, `incomplete` returns `IncompleteOutput`, and `failed` returns
@@ -93,10 +92,35 @@ Usage metadata maps reported token counts without computing totals:
 `total_thought_tokens` to `ReasoningTokens`, `total_cached_tokens` to
 `CachedInputTokens`, and `total_tokens` to `TotalTokens`. Gemini reports thought
 tokens separately, so `OutputTokens` excludes `ReasoningTokens`. Interactions
-returns no `id` when `store` is false, so `Metadata.ResponseId` is null.
+returns no `id` when `store` is false, so `Metadata.ResponseId` is null for single
+calls.
 
 Non-text message parts return `InvalidRequest`. The client implements
-`IStructuredClient` and `ITextClient`.
+`IStructuredClient`, `ITextClient` and `IConversationClient`.
+
+## Conversations
+
+`CreateConversation` and `CreateTextConversation` return typed and free-text
+conversations. See [Bound output and conversations](conversations.md) for the shared
+contract.
+
+Every conversation turn sends `store: true`, and every turn after the first sends
+`previous_interaction_id` with the interaction ID of the branch's last successful
+turn. Gemini restores only the inputs and outputs of earlier turns. The client sends
+`system_instruction`, `generation_config` and `response_format` again on every turn,
+so instructions, model, reasoning settings and output schema can change between
+turns through `ChangeConfiguration`, `ChangeOutput` and `ChangeToText`. When a turn
+uses a different model, that model must accept the output modalities of the earlier
+turns as input.
+
+Turns accept only user messages. A successful response without an interaction ID
+returns `InvalidResponse` and leaves the branch position unchanged. Failed turns can
+still be stored and billed.
+
+Gemini retains stored interactions for 55 days on the paid tier and 1 day on the
+free tier; paid projects can set a shorter period in AI Studio. A turn that
+references a deleted or expired interaction fails; Google does not document the error.
+The client does not retry or restart the conversation.
 
 ## Streaming, reasoning and summaries
 

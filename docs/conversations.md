@@ -40,6 +40,8 @@ remain available. The library does not retry or restart unavailable provider his
 
 Mistral conversations also retain provider state through its beta Conversations API.
 See [Mistral conversations](mistral.md#conversations) for continuation and configuration changes.
+Gemini conversations store interactions and continue them with `previous_interaction_id`.
+See [Gemini conversations](gemini.md#conversations) for retention and model changes.
 
 ## Free-text conversations
 

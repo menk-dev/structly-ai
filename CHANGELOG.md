@@ -4,6 +4,7 @@
 
 - Add free-text conversations: `IConversationClient.CreateTextConversation` returns a `TextConversation` whose turns return `StructuredResult<string>`. Implemented by the OpenAI and Mistral clients with the same provider storage and continuation as typed conversations.
 - Add `TextConversation.ChangeOutput` and `StructuredConversation<T>.ChangeToText` to branch between free-text and typed turns at the current position.
+- Implement `IConversationClient` in `GeminiClient`. Conversation turns send `store: true` and continue the branch's last successful interaction with `previous_interaction_id`; instructions, generation settings and the output schema are sent on every turn. Single calls still send `store: false`.
 - **Breaking:** add `CreateTextConversation` to `IConversationClient` and the abstract `ExecuteText` method to `ConversationBackend`. Custom implementations must implement both.
 
 ## 0.14.0
