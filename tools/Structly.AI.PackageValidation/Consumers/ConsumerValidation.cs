@@ -42,6 +42,10 @@ static class ConsumerValidation
             var task = StructuredTask.Create<Answer>("Extract");
             var result = await client.ExecuteAsync(task, "input");
             if(result.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
+            var conversation = await client.CreateConversation(task).ExecuteAsync(new() { Input = "input" });
+            if(conversation.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
+            var chat = await client.CreateTextConversation(new() { Instructions = "Chat" }).ExecuteAsync(new() { Input = "input" });
+            if(chat.Error?.Kind != StructuredErrorKind.CredentialsMissing) throw new Exception();
             Console.WriteLine("Independent consumer passed.");
             public sealed record Answer(string Value);
             """, hosting: false);

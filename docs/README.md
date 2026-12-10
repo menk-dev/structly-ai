@@ -10,7 +10,7 @@ for your application.
 - [Schemas and analyzer diagnostics](schemas.md): output types, constraints and vocabularies.
 - [Client configuration](configuration.md): HTTP lifetime, models, credentials and defaults.
 - [Mistral provider](mistral.md): feature comparison with official sources, streaming, vision, conversations, embeddings, images, files and batches.
-- [Gemini provider](gemini.md): text generation, typed output, streaming, reasoning summaries and caller-supplied API keys.
+- [Gemini provider](gemini.md): text generation, typed output, conversations, streaming, reasoning summaries and caller-supplied API keys.
 - [.NET Hosting](hosting.md): ASP.NET Core endpoints, named tasks and singleton workers.
 
 ## Execution and results
