@@ -69,7 +69,49 @@ jobs:
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push artifacts/packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --no-symbols --skip-duplicate
-      - name: Verify published package with a fresh consumer
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Wait for nuget.org to serve the packages
+        run: |
+          version="$(cat version.txt)"
+          packages=(Structly.AI Structly.AI.Testing Structly.AI.OpenAI Structly.AI.Mistral Structly.AI.Gemini Structly.AI.Hosting)
+          deadline=$((SECONDS + 45 * 60))
+          delay=30
+          while true; do
+            missing=()
+            for package in "${packages[@]}"; do
+              id="${package,,}"
+              url="https://api.nuget.org/v3-flatcontainer/$id/${version,,}/$id.nuspec"
+              if ! curl --silent --fail --head --output /dev/null "$url"; then
+                missing+=("$package")
+              fi
+            done
+            if [ "${#missing[@]}" -eq 0 ]; then
+              echo "All packages are available for version $version."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::nuget.org did not serve ${missing[*]} $version within 45 minutes."
+              exit 1
+            fi
+            echo "Waiting ${delay}s for: ${missing[*]}"
+            sleep "$delay"
+            delay=$((delay * 3 / 2 > 300 ? 300 : delay * 3 / 2))
+          done
+      - name: Verify published packages with a fresh consumer
         run: |
           consumer_dir="$(mktemp -d)"
           trap 'rm -rf "$consumer_dir"' EXIT
@@ -90,13 +132,5 @@ jobs:
             </packageSources>
           </configuration>
           EOF
-          restored=false
-          for attempt in $(seq 1 30); do
-            if dotnet restore "$consumer_dir" --configfile "$consumer_dir/NuGet.Config" --packages "$consumer_dir/packages" --no-http-cache; then
-              restored=true
-              break
-            fi
-            if [ "$attempt" -lt 30 ]; then sleep 20; fi
-          done
-          [ "$restored" = true ]
+          dotnet restore "$consumer_dir" --configfile "$consumer_dir/NuGet.Config" --packages "$consumer_dir/packages" --no-http-cache
           dotnet run --project "$consumer_dir" -c Release --no-restore
