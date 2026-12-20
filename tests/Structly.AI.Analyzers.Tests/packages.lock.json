@@ -14,9 +14,9 @@
       },
       "Roslynator.Formatting.Analyzers": {
         "type": "Direct",
-        "requested": "[5.0.0, )",
-        "resolved": "5.0.0",
-        "contentHash": "0gs34JcWtDbPjBhF93RSDRx4Cj7DVFOshMMdQR6ABJkEO1cewK2qZl2y2VnIsC0/JoWOyZVrZfVEwQK8UiNXLw=="
+        "requested": "[5.1.0, )",
+        "resolved": "5.1.0",
+        "contentHash": "HzRVUCuarKN/sfFNbjzCEK3M/KTLKxX3T8A91PHC6qz4Qd7vLu+22juewNYS1t0JgLXLQNkGttkW2kVKQkPpfA=="
       },
       "StyleCop.Analyzers": {
         "type": "Direct",
@@ -165,7 +165,7 @@
       "structly.ai.openai": {
         "type": "Project",
         "dependencies": {
-          "Structly.AI": "[0.12.0, )"
+          "Structly.AI": "[0.15.0, )"
         }
       }
     }
